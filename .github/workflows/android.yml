@@ -19,67 +19,26 @@ env:
 
 jobs:
   build:
-    name: Build Friends Fund APK
+    name: Build Latest Friends Fund APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract updated project ZIP
-        shell: bash
+      - name: Extract latest project ZIP
         run: |
-          set -e
-
-          ZIP_FILE="friends-fund-update.zip"
-
-          if [[ ! -f "$ZIP_FILE" ]]; then
-            echo "ERROR: $ZIP_FILE not found in repository root."
-            exit 1
-          fi
-
-          mkdir -p project
-          unzip -o "$ZIP_FILE" -d project
-
-          PROJECT_ROOT="$(dirname "$(find project -maxdepth 5 -type f -name package.json -print -quit)")"
-
-          if [[ -z "$PROJECT_ROOT" || "$PROJECT_ROOT" == "." ]]; then
-            echo "ERROR: package.json not found in ZIP."
-            exit 1
-          fi
-
-          echo "Project root: $PROJECT_ROOT"
-
-          rsync -a --exclude='.github/' "$PROJECT_ROOT"/ ./
+          unzip -o "friends-fund-update (1).zip" -d project
+          rsync -a --exclude='.github/' project/ ./
 
           test -f package.json
           test -f package-lock.json
           test -f android/gradlew
 
-      - name: Setup Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-
-      - name: Check Firebase secrets
-        shell: bash
-        run: |
-          for key in \
-            VITE_FIREBASE_API_KEY \
-            VITE_FIREBASE_AUTH_DOMAIN \
-            VITE_FIREBASE_PROJECT_ID \
-            VITE_FIREBASE_STORAGE_BUCKET \
-            VITE_FIREBASE_MESSAGING_SENDER_ID \
-            VITE_FIREBASE_APP_ID
-          do
-            if [[ -z "${!key}" ]]; then
-              echo "Missing GitHub Secret: $key"
-              exit 1
-            fi
-          done
-
-          echo "All Firebase secrets are available."
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -93,14 +52,14 @@ jobs:
       - name: Build web app and sync Android
         run: npm run cap:sync
 
-      - name: Assemble debug APK
+      - name: Assemble APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: Upload latest APK
         uses: actions/upload-artifact@v4
         with:
-          name: friends-fund-debug-apk
+          name: friends-fund-latest-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
