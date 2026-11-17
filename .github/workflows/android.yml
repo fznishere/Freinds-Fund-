@@ -4,7 +4,8 @@ name: Build Friends Fund Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -26,19 +27,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract latest project ZIP
+      - name: Extract Latest Project ZIP
+        shell: bash
         run: |
-          unzip -q "friends-fund-update.zip" -d project
+          set -e
 
-          PACKAGE_FILE=$(find project -name package.json \
+          ZIP_FILE="friends-fund-update (2).zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Latest ZIP not found: $ZIP_FILE"
+            exit 1
+          fi
+
+          mkdir -p project
+          unzip -q "$ZIP_FILE" -d project
+
+          PACKAGE_FILE=$(find project -type f -name package.json \
             -not -path '*/node_modules/*' -print -quit)
 
           if [ -z "$PACKAGE_FILE" ]; then
-            echo "ERROR: package.json not found in ZIP"
+            echo "ERROR: package.json not found"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PACKAGE_FILE")
+
+          echo "Building project from: $PROJECT_DIR"
 
           rsync -a --exclude='.github/' \
             "$PROJECT_DIR/" ./
@@ -47,20 +61,31 @@ jobs:
           test -f package-lock.json
           test -f android/gradlew
 
-      - name: Setup Node
+          echo "Latest project extracted successfully."
+
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Check Firebase secrets
+      - name: Check Firebase Secrets
         shell: bash
         run: |
-          for key in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_STORAGE_BUCKET VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
+          for key in \
+            VITE_FIREBASE_API_KEY \
+            VITE_FIREBASE_AUTH_DOMAIN \
+            VITE_FIREBASE_PROJECT_ID \
+            VITE_FIREBASE_STORAGE_BUCKET \
+            VITE_FIREBASE_MESSAGING_SENDER_ID \
+            VITE_FIREBASE_APP_ID
+          do
             if [[ -z "${!key}" ]]; then
               echo "Missing GitHub Secret: $key"
               exit 1
             fi
           done
+
+          echo "All Firebase secrets found."
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -68,17 +93,19 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Install dependencies
+      - name: Install Dependencies
         run: npm ci
 
-      - name: Build and sync Android
+      - name: Build Web App and Sync Android
         run: npm run cap:sync
 
-      - name: Assemble APK
+      - name: Assemble Latest APK
         working-directory: android
-        run: chmod +x gradlew && ./gradlew assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew clean assembleDebug
 
-      - name: Upload NEW APK
+      - name: Upload Latest Friends Fund APK
         uses: actions/upload-artifact@v4
         with:
           name: friends-fund-latest-update
