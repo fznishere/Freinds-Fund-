@@ -28,8 +28,20 @@ jobs:
 
       - name: Extract latest project ZIP
         run: |
-          unzip -o "friends-fund-update (1).zip" -d project
-          rsync -a --exclude='.github/' project/ ./
+          unzip -q "friends-fund-update.zip" -d project
+
+          PACKAGE_FILE=$(find project -name package.json \
+            -not -path '*/node_modules/*' -print -quit)
+
+          if [ -z "$PACKAGE_FILE" ]; then
+            echo "ERROR: package.json not found in ZIP"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PACKAGE_FILE")
+
+          rsync -a --exclude='.github/' \
+            "$PROJECT_DIR/" ./
 
           test -f package.json
           test -f package-lock.json
@@ -40,6 +52,16 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check Firebase secrets
+        shell: bash
+        run: |
+          for key in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_STORAGE_BUCKET VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
+            if [[ -z "${!key}" ]]; then
+              echo "Missing GitHub Secret: $key"
+              exit 1
+            fi
+          done
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -49,17 +71,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build web app and sync Android
+      - name: Build and sync Android
         run: npm run cap:sync
 
       - name: Assemble APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug
 
-      - name: Upload latest APK
+      - name: Upload NEW APK
         uses: actions/upload-artifact@v4
         with:
-          name: friends-fund-latest-apk
+          name: friends-fund-latest-update
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
