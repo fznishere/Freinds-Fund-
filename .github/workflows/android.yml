@@ -27,7 +27,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Latest Friends Fund ZIP
+      - name: Extract Latest Project ZIP
         shell: bash
         run: |
           set -e
@@ -35,30 +35,32 @@ jobs:
           ZIP_FILE="friends-fund-update.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: $ZIP_FILE not found!"
+            echo "ERROR: Latest ZIP not found!"
             exit 1
           fi
 
-          mkdir -p project
-          unzip -q "$ZIP_FILE" -d project
+          TEMP_DIR=$(mktemp -d /tmp/friends-fund-XXXXXX)
 
-          PACKAGE_FILE=$(find project -type f \
+          unzip -q "$ZIP_FILE" -d "$TEMP_DIR"
+
+          PACKAGE_FILE=$(find "$TEMP_DIR" -type f \
             -name package.json \
             -not -path '*/node_modules/*' \
             -print -quit)
 
           if [ -z "$PACKAGE_FILE" ]; then
-            echo "ERROR: package.json not found in ZIP"
+            echo "ERROR: package.json not found!"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PACKAGE_FILE")
 
-          echo "Selected project: $PROJECT_DIR"
+          echo "Latest ZIP project found:"
+          echo "$PROJECT_DIR"
 
           rsync -a --delete \
-            --exclude='.github/' \
             --exclude='.git/' \
+            --exclude='.github/' \
             --exclude='*.zip' \
             "$PROJECT_DIR/" ./
 
@@ -66,7 +68,7 @@ jobs:
           test -f package-lock.json
           test -f android/gradlew
 
-          echo "Latest ZIP project verified."
+          echo "Latest project copied successfully!"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -90,7 +92,7 @@ jobs:
             fi
           done
 
-          echo "Firebase secrets verified."
+          echo "Firebase secrets verified!"
 
       - name: Setup Java
         uses: actions/setup-java@v4
