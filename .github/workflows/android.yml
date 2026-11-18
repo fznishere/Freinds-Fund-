@@ -27,41 +27,46 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Latest Project ZIP
+      - name: Extract Latest Friends Fund ZIP
         shell: bash
         run: |
           set -e
 
-          ZIP_FILE="friends-fund-update (2).zip"
+          ZIP_FILE="friends-fund-update.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: Latest ZIP not found: $ZIP_FILE"
+            echo "ERROR: $ZIP_FILE not found!"
             exit 1
           fi
 
           mkdir -p project
           unzip -q "$ZIP_FILE" -d project
 
-          PACKAGE_FILE=$(find project -type f -name package.json \
-            -not -path '*/node_modules/*' -print -quit)
+          PACKAGE_FILE=$(find project -type f \
+            -name package.json \
+            -not -path '*/node_modules/*' \
+            -print -quit)
 
           if [ -z "$PACKAGE_FILE" ]; then
-            echo "ERROR: package.json not found"
+            echo "ERROR: package.json not found in ZIP"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PACKAGE_FILE")
 
-          echo "Building project from: $PROJECT_DIR"
+          echo "Selected project: $PROJECT_DIR"
 
-          rsync -a --exclude='.github/' \
+          rsync -a --delete \
+            --exclude='.github/' \
+            --exclude='.git/' \
+            --exclude='*.zip' \
             "$PROJECT_DIR/" ./
 
           test -f package.json
           test -f package-lock.json
           test -f android/gradlew
 
-          echo "Latest project extracted successfully."
+          echo "Latest ZIP project verified."
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -85,7 +90,7 @@ jobs:
             fi
           done
 
-          echo "All Firebase secrets found."
+          echo "Firebase secrets verified."
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -96,10 +101,10 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Build Web App and Sync Android
+      - name: Build and Sync Android
         run: npm run cap:sync
 
-      - name: Assemble Latest APK
+      - name: Assemble Fresh APK
         working-directory: android
         run: |
           chmod +x gradlew
@@ -108,7 +113,7 @@ jobs:
       - name: Upload Latest Friends Fund APK
         uses: actions/upload-artifact@v4
         with:
-          name: friends-fund-latest-update
+          name: FRIENDS-FUND-NEW-UPDATE
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
