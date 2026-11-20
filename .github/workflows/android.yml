@@ -1,5 +1,5 @@
 
-name: Build Latest Friends Fund APK
+name: Build Verified Latest Friends Fund APK
 
 on:
   workflow_dispatch:
@@ -20,64 +20,83 @@ env:
 
 jobs:
   build:
-    name: Build Latest Friends Fund APK
+    name: Build Verified Latest Friends Fund
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      # 1. Get repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Extract Latest Manus Project
+      # 2. Verify and extract exact latest ZIP
+      - name: Extract Latest Manus ZIP
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          ZIP_FILE="$GITHUB_WORKSPACE/friends-fund-update (2).zip"
-          SOURCE_DIR="$RUNNER_TEMP/friends-fund-source"
+          ZIP="friends-fund-update (2).zip"
+          SOURCE="$RUNNER_TEMP/friends-fund-source"
 
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: Latest ZIP not found!"
+          echo "Checking latest Manus ZIP..."
+
+          if [ ! -f "$ZIP" ]; then
+            echo "ERROR: $ZIP not found!"
+            ls -lah
             exit 1
           fi
 
-          mkdir -p "$SOURCE_DIR"
-          unzip -q "$ZIP_FILE" -d "$SOURCE_DIR"
+          echo "ZIP FILE: $ZIP"
+          sha256sum "$ZIP"
+          ls -lh "$ZIP"
 
-          PACKAGE_FILE=$(find "$SOURCE_DIR" \
-            -type f -name package.json \
-            -not -path '*/node_modules/*' \
-            -print -quit)
+          mkdir -p "$SOURCE"
+          unzip -q "$GITHUB_WORKSPACE/$ZIP" -d "$SOURCE"
 
-          if [ -z "$PACKAGE_FILE" ]; then
-            echo "ERROR: package.json missing in ZIP"
+          echo "Searching for latest project..."
+
+          mapfile -t PROJECTS < <(
+            find "$SOURCE" -type f -name package.json \
+              -not -path '*/node_modules/*' \
+              -printf '%h\n' | sort
+          )
+
+          if [ "${#PROJECTS[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one project root."
+            printf '%s\n' "${PROJECTS[@]}"
             exit 1
           fi
 
-          PROJECT_ROOT=$(dirname "$PACKAGE_FILE")
+          PROJECT="${PROJECTS[0]}"
 
-          echo "Latest project: $PROJECT_ROOT"
+          test -f "$PROJECT/package-lock.json"
+          test -f "$PROJECT/android/gradlew"
+
+          echo "LATEST PROJECT ROOT: $PROJECT"
+          echo "Copying verified project..."
 
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 \
             ! -name '.git' \
             ! -name '.github' \
-            ! -name 'friends-fund-update (2).zip' \
+            ! -name "$ZIP" \
             -exec rm -rf -- {} +
 
-          cp -a "$PROJECT_ROOT/." "$GITHUB_WORKSPACE/"
+          cp -a "$PROJECT/." "$GITHUB_WORKSPACE/"
 
           test -f package.json
           test -f package-lock.json
           test -f android/gradlew
 
-          echo "Latest Manus project extracted successfully!"
+          echo "Latest project extracted successfully!"
 
+      # 3. Setup Node
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
 
-      - name: Check Firebase Secrets
+      # 4. Check Firebase
+      - name: Verify Firebase Secrets
         shell: bash
         run: |
           set -e
@@ -96,8 +115,9 @@ jobs:
             fi
           done
 
-          echo "Firebase configuration verified!"
+          echo "Firebase secrets verified!"
 
+      # 5. Setup Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -105,25 +125,36 @@ jobs:
           java-version: '21'
           cache: gradle
 
+      # 6. Install fresh dependencies
       - name: Install Dependencies
         run: npm ci
 
-      - name: Build Web App and Sync Android
+      # 7. Build latest app and sync Android
+      - name: Build Latest App
         run: npm run cap:sync
 
-      - name: Assemble Fresh APK
+      # 8. Clean and assemble fresh APK
+      - name: Build Fresh Android APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew clean assembleDebug
 
-      - name: Verify APK
+      # 9. Verify APK
+      - name: Verify New APK
+        shell: bash
         run: |
-          APK="android/app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
-          ls -lh "$APK"
-          echo "Fresh APK successfully generated!"
+          set -e
 
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+
+          test -f "$APK"
+
+          echo "NEW APK GENERATED:"
+          ls -lh "$APK"
+          sha256sum "$APK"
+
+      # 10. Upload APK
       - name: Upload Latest Friends Fund APK
         uses: actions/upload-artifact@v4
         with:
