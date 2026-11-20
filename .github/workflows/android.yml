@@ -1,5 +1,5 @@
 
-name: Build Friends Fund Android APK
+name: Build Latest Friends Fund APK
 
 on:
   workflow_dispatch:
@@ -20,49 +20,50 @@ env:
 
 jobs:
   build:
-    name: Build Latest Friends Fund APK
+    name: Build Fresh Friends Fund APK
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Latest Project ZIP
+      # 2. Extract latest uploaded ZIP OUTSIDE repository
+      - name: Extract Latest Friends Fund ZIP
         shell: bash
         run: |
           set -e
 
-          ZIP_FILE="friends-fund-update.zip"
+          ZIP_FILE="$GITHUB_WORKSPACE/friends-fund-update.zip"
+          SOURCE_DIR="$RUNNER_TEMP/friends-fund-source"
 
           if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: Latest ZIP not found!"
+            echo "ERROR: friends-fund-update.zip not found!"
+            ls -lah "$GITHUB_WORKSPACE"
             exit 1
           fi
 
-          TEMP_DIR=$(mktemp -d /tmp/friends-fund-XXXXXX)
+          mkdir -p "$SOURCE_DIR"
+          unzip -q "$ZIP_FILE" -d "$SOURCE_DIR"
 
-          unzip -q "$ZIP_FILE" -d "$TEMP_DIR"
-
-          PACKAGE_FILE=$(find "$TEMP_DIR" -type f \
-            -name package.json \
+          PACKAGE_FILE=$(find "$SOURCE_DIR" \
+            -type f -name package.json \
             -not -path '*/node_modules/*' \
             -print -quit)
 
           if [ -z "$PACKAGE_FILE" ]; then
-            echo "ERROR: package.json not found!"
+            echo "ERROR: package.json not found inside ZIP"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PACKAGE_FILE")
+          PROJECT_ROOT=$(dirname "$PACKAGE_FILE")
 
-          echo "Latest ZIP project found:"
-          echo "$PROJECT_DIR"
+          echo "Using project: $PROJECT_ROOT"
 
-          rsync -a --delete \
+          rsync -a \
             --exclude='.git/' \
             --exclude='.github/' \
-            --exclude='*.zip' \
-            "$PROJECT_DIR/" ./
+            "$PROJECT_ROOT/" "$GITHUB_WORKSPACE/"
 
           test -f package.json
           test -f package-lock.json
@@ -70,14 +71,19 @@ jobs:
 
           echo "Latest project copied successfully!"
 
+      # 3. Setup Node
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '22'
+          cache: npm
 
+      # 4. Verify Firebase secrets
       - name: Check Firebase Secrets
         shell: bash
         run: |
+          set -e
+
           for key in \
             VITE_FIREBASE_API_KEY \
             VITE_FIREBASE_AUTH_DOMAIN \
@@ -86,36 +92,52 @@ jobs:
             VITE_FIREBASE_MESSAGING_SENDER_ID \
             VITE_FIREBASE_APP_ID
           do
-            if [[ -z "${!key}" ]]; then
+            if [ -z "${!key}" ]; then
               echo "Missing GitHub Secret: $key"
               exit 1
             fi
           done
 
-          echo "Firebase secrets verified!"
+          echo "All Firebase secrets are configured!"
 
+      # 5. Setup Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
 
+      # 6. Install dependencies
       - name: Install Dependencies
         run: npm ci
 
-      - name: Build and Sync Android
-        run: npm run cap:sync
+      # 7. Build latest web application
+      - name: Build Latest Web App
+        run: npm run build
 
+      # 8. Sync Capacitor Android
+      - name: Sync Android Project
+        run: npx cap sync android
+
+      # 9. Assemble fresh APK
       - name: Assemble Fresh APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew clean assembleDebug
 
+      # 10. Verify APK
+      - name: Verify APK
+        run: |
+          test -f android/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
+
+      # 11. Upload latest APK
       - name: Upload Latest Friends Fund APK
         uses: actions/upload-artifact@v4
         with:
-          name: FRIENDS-FUND-NEW-UPDATE
+          name: FRIENDS-FUND-LATEST-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
