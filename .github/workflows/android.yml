@@ -20,26 +20,23 @@ env:
 
 jobs:
   build:
-    name: Build Fresh Friends Fund APK
+    name: Build Latest Friends Fund APK
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Extract latest uploaded ZIP OUTSIDE repository
-      - name: Extract Latest Friends Fund ZIP
+      - name: Extract Latest Manus Project
         shell: bash
         run: |
           set -e
 
-          ZIP_FILE="$GITHUB_WORKSPACE/friends-fund-update.zip"
+          ZIP_FILE="$GITHUB_WORKSPACE/friends-fund-update (2).zip"
           SOURCE_DIR="$RUNNER_TEMP/friends-fund-source"
 
           if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: friends-fund-update.zip not found!"
-            ls -lah "$GITHUB_WORKSPACE"
+            echo "ERROR: Latest ZIP not found!"
             exit 1
           fi
 
@@ -52,33 +49,34 @@ jobs:
             -print -quit)
 
           if [ -z "$PACKAGE_FILE" ]; then
-            echo "ERROR: package.json not found inside ZIP"
+            echo "ERROR: package.json missing in ZIP"
             exit 1
           fi
 
           PROJECT_ROOT=$(dirname "$PACKAGE_FILE")
 
-          echo "Using project: $PROJECT_ROOT"
+          echo "Latest project: $PROJECT_ROOT"
 
-          rsync -a \
-            --exclude='.git/' \
-            --exclude='.github/' \
-            "$PROJECT_ROOT/" "$GITHUB_WORKSPACE/"
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 \
+            ! -name '.git' \
+            ! -name '.github' \
+            ! -name 'friends-fund-update (2).zip' \
+            -exec rm -rf -- {} +
+
+          cp -a "$PROJECT_ROOT/." "$GITHUB_WORKSPACE/"
 
           test -f package.json
           test -f package-lock.json
           test -f android/gradlew
 
-          echo "Latest project copied successfully!"
+          echo "Latest Manus project extracted successfully!"
 
-      # 3. Setup Node
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
 
-      # 4. Verify Firebase secrets
       - name: Check Firebase Secrets
         shell: bash
         run: |
@@ -93,14 +91,13 @@ jobs:
             VITE_FIREBASE_APP_ID
           do
             if [ -z "${!key}" ]; then
-              echo "Missing GitHub Secret: $key"
+              echo "Missing Secret: $key"
               exit 1
             fi
           done
 
-          echo "All Firebase secrets are configured!"
+          echo "Firebase configuration verified!"
 
-      # 5. Setup Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -108,32 +105,25 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      # 6. Install dependencies
       - name: Install Dependencies
         run: npm ci
 
-      # 7. Build latest web application
-      - name: Build Latest Web App
-        run: npm run build
+      - name: Build Web App and Sync Android
+        run: npm run cap:sync
 
-      # 8. Sync Capacitor Android
-      - name: Sync Android Project
-        run: npx cap sync android
-
-      # 9. Assemble fresh APK
       - name: Assemble Fresh APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew clean assembleDebug
 
-      # 10. Verify APK
       - name: Verify APK
         run: |
-          test -f android/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          ls -lh "$APK"
+          echo "Fresh APK successfully generated!"
 
-      # 11. Upload latest APK
       - name: Upload Latest Friends Fund APK
         uses: actions/upload-artifact@v4
         with:
