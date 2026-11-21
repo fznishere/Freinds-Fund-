@@ -1,5 +1,5 @@
 
-name: Build Verified Latest Friends Fund APK
+name: Build Latest Friends Fund APK
 
 on:
   workflow_dispatch:
@@ -10,155 +10,161 @@ on:
 permissions:
   contents: read
 
-env:
-  VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
-  VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
-  VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
-  VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
-  VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-  VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-
 jobs:
   build:
-    name: Build Verified Latest Friends Fund
+    name: Build Fresh Friends Fund APK
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Get repository
-      - name: Checkout Repository
+      # 1. Checkout repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Verify and extract exact latest ZIP
-      - name: Extract Latest Manus ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          ZIP="friends-fund-update (2).zip"
-          SOURCE="$RUNNER_TEMP/friends-fund-source"
-
-          echo "Checking latest Manus ZIP..."
-
-          if [ ! -f "$ZIP" ]; then
-            echo "ERROR: $ZIP not found!"
-            ls -lah
-            exit 1
-          fi
-
-          echo "ZIP FILE: $ZIP"
-          sha256sum "$ZIP"
-          ls -lh "$ZIP"
-
-          mkdir -p "$SOURCE"
-          unzip -q "$GITHUB_WORKSPACE/$ZIP" -d "$SOURCE"
-
-          echo "Searching for latest project..."
-
-          mapfile -t PROJECTS < <(
-            find "$SOURCE" -type f -name package.json \
-              -not -path '*/node_modules/*' \
-              -printf '%h\n' | sort
-          )
-
-          if [ "${#PROJECTS[@]}" -ne 1 ]; then
-            echo "ERROR: Expected exactly one project root."
-            printf '%s\n' "${PROJECTS[@]}"
-            exit 1
-          fi
-
-          PROJECT="${PROJECTS[0]}"
-
-          test -f "$PROJECT/package-lock.json"
-          test -f "$PROJECT/android/gradlew"
-
-          echo "LATEST PROJECT ROOT: $PROJECT"
-          echo "Copying verified project..."
-
-          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 \
-            ! -name '.git' \
-            ! -name '.github' \
-            ! -name "$ZIP" \
-            -exec rm -rf -- {} +
-
-          cp -a "$PROJECT/." "$GITHUB_WORKSPACE/"
-
-          test -f package.json
-          test -f package-lock.json
-          test -f android/gradlew
-
-          echo "Latest project extracted successfully!"
-
-      # 3. Setup Node
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-
-      # 4. Check Firebase
-      - name: Verify Firebase Secrets
+      # 2. Extract the NEW Manus ZIP
+      - name: Extract latest Friends Fund project
         shell: bash
         run: |
           set -e
 
-          for key in \
-            VITE_FIREBASE_API_KEY \
-            VITE_FIREBASE_AUTH_DOMAIN \
-            VITE_FIREBASE_PROJECT_ID \
-            VITE_FIREBASE_STORAGE_BUCKET \
-            VITE_FIREBASE_MESSAGING_SENDER_ID \
-            VITE_FIREBASE_APP_ID
+          ZIP_FILE="friends-fund-update (3).zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: $ZIP_FILE not found!"
+            echo "Available ZIP files:"
+            ls -lh *.zip || true
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/friends-fund-extracted"
+          mkdir -p "$GITHUB_WORKSPACE/app-src"
+
+          unzip -q "$ZIP_FILE" \
+            -d "$RUNNER_TEMP/friends-fund-extracted"
+
+          PACKAGE_JSON=$(find \
+            "$RUNNER_TEMP/friends-fund-extracted" \
+            -type f \
+            -name package.json \
+            -not -path '*/node_modules/*' \
+            | head -n 1)
+
+          if [ -z "$PACKAGE_JSON" ]; then
+            echo "ERROR: package.json not found in ZIP"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PACKAGE_JSON")
+
+          echo "Project directory: $PROJECT_DIR"
+
+          cp -a "$PROJECT_DIR/." \
+            "$GITHUB_WORKSPACE/app-src/"
+
+          cd "$GITHUB_WORKSPACE/app-src"
+
+          test -f package.json
+          test -d android
+          test -f android/gradlew
+
+          echo "New project extracted successfully."
+
+      # 3. Setup Node.js
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app-src/package-lock.json
+
+      # 4. Setup Java
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 5. Validate Firebase secrets
+      - name: Check Firebase Secrets
+        shell: bash
+        env:
+          API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+        run: |
+          set -e
+
+          for name in \
+            API_KEY \
+            AUTH_DOMAIN \
+            PROJECT_ID \
+            STORAGE_BUCKET \
+            MESSAGING_SENDER_ID \
+            APP_ID
           do
-            if [ -z "${!key}" ]; then
-              echo "Missing Secret: $key"
+            if [ -z "${!name}" ]; then
+              echo "Missing Firebase secret: $name"
               exit 1
             fi
           done
 
-          echo "Firebase secrets verified!"
+          echo "All Firebase secrets are configured."
 
-      # 5. Setup Java
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-
-      # 6. Install fresh dependencies
+      # 6. Install dependencies
       - name: Install Dependencies
-        run: npm ci
+        working-directory: app-src
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
-      # 7. Build latest app and sync Android
-      - name: Build Latest App
-        run: npm run cap:sync
+      # 7. Build latest web application
+      - name: Build Latest Application
+        working-directory: app-src
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+        run: |
+          npm run build
 
-      # 8. Clean and assemble fresh APK
-      - name: Build Fresh Android APK
-        working-directory: android
+      # 8. Sync Android project
+      - name: Sync Capacitor Android
+        working-directory: app-src
+        run: |
+          npx cap sync android
+
+      # 9. Assemble fresh APK
+      - name: Assemble Fresh Debug APK
+        working-directory: app-src/android
         run: |
           chmod +x gradlew
-          ./gradlew clean assembleDebug
+          ./gradlew clean
+          ./gradlew assembleDebug
 
-      # 9. Verify APK
-      - name: Verify New APK
-        shell: bash
+      # 10. Rename APK
+      - name: Prepare New APK
+        working-directory: app-src
         run: |
-          set -e
+          mkdir -p release
 
-          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk \
+            "release/Friends-Fund-${GITHUB_RUN_NUMBER}.apk"
 
-          test -f "$APK"
+          ls -lh release/
 
-          echo "NEW APK GENERATED:"
-          ls -lh "$APK"
-          sha256sum "$APK"
-
-      # 10. Upload APK
-      - name: Upload Latest Friends Fund APK
+      # 11. Upload APK
+      - name: Upload New Friends Fund APK
         uses: actions/upload-artifact@v4
         with:
-          name: FRIENDS-FUND-LATEST-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Friends-Fund-NEW-APK-${{ github.run_number }}
+          path: app-src/release/Friends-Fund-${{ github.run_number }}.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
