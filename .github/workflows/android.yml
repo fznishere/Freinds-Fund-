@@ -18,9 +18,9 @@ concurrency:
 
 jobs:
   build:
-    name: Build APK from Professional Update ZIP
+    name: Build APK from NEW Professional Update ZIP
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
 
     env:
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
@@ -34,62 +34,67 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Require and Extract the NEW Project ZIP
+      - name: Verify and Extract NEW Source ZIP
         id: source
         shell: bash
         run: |
           set -euo pipefail
 
           ZIP_FILE="$GITHUB_WORKSPACE/friends-fund-professional-update.zip"
+          EXTRACT_DIR="$RUNNER_TEMP/friends-fund-professional-update"
 
           if [ ! -s "$ZIP_FILE" ]; then
-            echo "::error::The NEW source ZIP is missing: friends-fund-professional-update.zip"
-            echo "Upload the updated ZIP to the repository root. This workflow will NOT fall back to an older ZIP or old root source."
+            echo "::error::Missing friends-fund-professional-update.zip in repository root."
+            echo "Upload the NEW updated source ZIP. The workflow will not use an older ZIP or root project."
             ls -lah "$GITHUB_WORKSPACE"
             exit 1
           fi
 
-          echo "Using required updated source: $ZIP_FILE"
+          echo "SOURCE ZIP: friends-fund-professional-update.zip"
           sha256sum "$ZIP_FILE"
 
-          EXTRACT_DIR="$RUNNER_TEMP/friends-fund-professional-update"
+          rm -rf "$EXTRACT_DIR"
           mkdir -p "$EXTRACT_DIR"
           unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
 
           PACKAGE_JSON="$(find "$EXTRACT_DIR" -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
           if [ -z "$PACKAGE_JSON" ]; then
-            echo "::error::package.json not found inside the required updated ZIP."
+            echo "::error::package.json was not found inside the NEW ZIP."
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
 
-          for REQUIRED in \
-            package-lock.json \
-            capacitor.config.ts \
-            android/gradlew \
-            android/app/build.gradle
-          do
-            if [ ! -f "$PROJECT_DIR/$REQUIRED" ]; then
-              echo "::error::Required updated project file missing: $REQUIRED"
+          REQUIRED_FILES=(
+            "package-lock.json"
+            "capacitor.config.ts"
+            "firestore.rules"
+            "android/gradlew"
+          )
+
+          for FILE in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$PROJECT_DIR/$FILE" ]; then
+              echo "::error::Missing required file in NEW project: $FILE"
               exit 1
             fi
           done
 
-          if [ ! -f "$PROJECT_DIR/firestore.rules" ]; then
-            echo "::error::firestore.rules missing from the updated source ZIP."
+          if [ ! -f "$PROJECT_DIR/android/app/build.gradle" ] && [ ! -f "$PROJECT_DIR/android/app/build.gradle.kts" ]; then
+            echo "::error::Android app Gradle build file is missing."
             exit 1
           fi
 
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Source ZIP: friends-fund-professional-update.zip"
-          echo "Project directory: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+          echo "Verified project directory: $PROJECT_DIR"
+          echo "Updated source ZIP successfully extracted."
 
       - name: Verify Firebase GitHub Secrets
         shell: bash
         run: |
           set -euo pipefail
+
           for KEY in \
             VITE_FIREBASE_API_KEY \
             VITE_FIREBASE_AUTH_DOMAIN \
@@ -103,14 +108,15 @@ jobs:
               exit 1
             fi
           done
-          echo "All required Firebase build secrets are present."
 
-      - name: Setup Node.js
+          echo "Firebase build secrets verified."
+
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ${{ env.PROJECT_DIR }}/package-lock.json
+          node-version: '22'
+        # npm caching intentionally disabled: the project is extracted into RUNNER_TEMP,
+        # so setup-node cannot reliably resolve its package-lock.json from the repository.
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -118,52 +124,60 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Install Exact Locked Dependencies
+      - name: Install Dependencies from Lockfile
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          npm ci
+          npm ci --no-audit --no-fund
 
-      - name: Build Web App and Sync Android
+      - name: Build Web App and Sync Capacitor Android
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           npm run cap:sync
 
-      - name: Build NEW Debug APK
+      - name: Verify Android Gradle Wrapper
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR/android"
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          ./gradlew --version
 
-      - name: Verify APK and Record Source Identity
+      - name: Build NEW Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR/android"
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK and Source Identity
         id: apk
         shell: bash
         run: |
           set -euo pipefail
+
           APK="$PROJECT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -s "$APK" ]; then
-            echo "::error::APK missing or empty. Build did not produce a new APK."
+            echo "::error::The new APK was not generated."
             exit 1
           fi
 
-          echo "NEW APK BUILT FROM friends-fund-professional-update.zip"
+          echo "SUCCESS: APK generated from friends-fund-professional-update.zip"
           ls -lh "$APK"
           sha256sum "$APK"
-          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+
+          mkdir -p "$RUNNER_TEMP/friends-fund-apk"
+          cp "$APK" "$RUNNER_TEMP/friends-fund-apk/Friends-Fund-NEW.apk"
+          echo "apk_path=$RUNNER_TEMP/friends-fund-apk/Friends-Fund-NEW.apk" >> "$GITHUB_OUTPUT"
 
       - name: Upload NEW Friends Fund APK
         uses: actions/upload-artifact@v4
         with:
-          name: friends-fund-professional-update-apk-${{ github.run_number }}
+          name: friends-fund-professional-update-${{ github.run_number }}
           path: ${{ steps.apk.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 14
