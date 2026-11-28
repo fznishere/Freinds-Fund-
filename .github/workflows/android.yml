@@ -1,18 +1,26 @@
-name: Build Latest Friends Fund APK
+name: Build NEW Friends Fund APK
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+    paths:
+      - 'friends-fund-professional-update.zip'
+      - '.github/workflows/android.yml'
 
 permissions:
   contents: read
 
+concurrency:
+  group: friends-fund-new-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    name: Build Fresh Friends Fund APK
+    name: Build APK from Professional Update ZIP
     runs-on: ubuntu-latest
+    timeout-minutes: 35
 
     env:
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
@@ -26,69 +34,83 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # If the repository already contains the extracted project, build it directly.
-      # Otherwise, extract the integrated ZIP (or the latest friends-fund-update ZIP).
-      - name: Locate Friends Fund Project
+      - name: Require and Extract the NEW Project ZIP
+        id: source
         shell: bash
         run: |
           set -euo pipefail
 
-          if [ -f "$GITHUB_WORKSPACE/package.json" ]; then
-            PROJECT_DIR="$GITHUB_WORKSPACE"
-            echo "Using project files from repository root."
-          else
-            ZIP_FILE=""
+          ZIP_FILE="$GITHUB_WORKSPACE/friends-fund-professional-update.zip"
 
-            if [ -f "$GITHUB_WORKSPACE/friends-fund-integrated-with-android-workflow.zip" ]; then
-              ZIP_FILE="$GITHUB_WORKSPACE/friends-fund-integrated-with-android-workflow.zip"
-            elif [ -f "$GITHUB_WORKSPACE/friends-fund-integrated.zip" ]; then
-              ZIP_FILE="$GITHUB_WORKSPACE/friends-fund-integrated.zip"
-            elif [ -f "$GITHUB_WORKSPACE/friends-fund-update (3).zip" ]; then
-              ZIP_FILE="$GITHUB_WORKSPACE/friends-fund-update (3).zip"
-            else
-              ZIP_FILE="$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name 'friends-fund-update*.zip' -print | sort -V | tail -n 1)"
-            fi
+          if [ ! -s "$ZIP_FILE" ]; then
+            echo "::error::The NEW source ZIP is missing: friends-fund-professional-update.zip"
+            echo "Upload the updated ZIP to the repository root. This workflow will NOT fall back to an older ZIP or old root source."
+            ls -lah "$GITHUB_WORKSPACE"
+            exit 1
+          fi
 
-            if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
-              echo "ERROR: Project source not found. Upload the extracted project files or a Friends Fund ZIP." >&2
-              ls -lah "$GITHUB_WORKSPACE"
+          echo "Using required updated source: $ZIP_FILE"
+          sha256sum "$ZIP_FILE"
+
+          EXTRACT_DIR="$RUNNER_TEMP/friends-fund-professional-update"
+          mkdir -p "$EXTRACT_DIR"
+          unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
+
+          PACKAGE_JSON="$(find "$EXTRACT_DIR" -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
+          if [ -z "$PACKAGE_JSON" ]; then
+            echo "::error::package.json not found inside the required updated ZIP."
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
+
+          for REQUIRED in \
+            package-lock.json \
+            capacitor.config.ts \
+            android/gradlew \
+            android/app/build.gradle
+          do
+            if [ ! -f "$PROJECT_DIR/$REQUIRED" ]; then
+              echo "::error::Required updated project file missing: $REQUIRED"
               exit 1
             fi
+          done
 
-            EXTRACT_DIR="$RUNNER_TEMP/friends-fund-source"
-            mkdir -p "$EXTRACT_DIR"
-            unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
-
-            PACKAGE_JSON="$(find "$EXTRACT_DIR" -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
-            if [ -z "$PACKAGE_JSON" ]; then
-              echo "ERROR: package.json was not found inside $ZIP_FILE" >&2
-              exit 1
-            fi
-            PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
-            echo "Extracted source from: $(basename "$ZIP_FILE")"
-          fi
-
-          if [ ! -f "$PROJECT_DIR/package-lock.json" ]; then
-            echo "ERROR: package-lock.json is missing from $PROJECT_DIR" >&2
-            exit 1
-          fi
-          if [ ! -f "$PROJECT_DIR/capacitor.config.ts" ]; then
-            echo "ERROR: capacitor.config.ts is missing from $PROJECT_DIR" >&2
-            exit 1
-          fi
-          if [ ! -f "$PROJECT_DIR/android/gradlew" ]; then
-            echo "ERROR: Android Gradle wrapper is missing from $PROJECT_DIR/android" >&2
+          if [ ! -f "$PROJECT_DIR/firestore.rules" ]; then
+            echo "::error::firestore.rules missing from the updated source ZIP."
             exit 1
           fi
 
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Friends Fund project: $PROJECT_DIR"
-          ls -la "$PROJECT_DIR"
+          echo "Source ZIP: friends-fund-professional-update.zip"
+          echo "Project directory: $PROJECT_DIR"
+
+      - name: Verify Firebase GitHub Secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for KEY in \
+            VITE_FIREBASE_API_KEY \
+            VITE_FIREBASE_AUTH_DOMAIN \
+            VITE_FIREBASE_PROJECT_ID \
+            VITE_FIREBASE_STORAGE_BUCKET \
+            VITE_FIREBASE_MESSAGING_SENDER_ID \
+            VITE_FIREBASE_APP_ID
+          do
+            if [ -z "${!KEY:-}" ]; then
+              echo "::error::Missing GitHub Actions secret: $KEY"
+              exit 1
+            fi
+          done
+          echo "All required Firebase build secrets are present."
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ env.PROJECT_DIR }}/package-lock.json
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -99,76 +121,49 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Verify Firebase Configuration
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          for KEY in \
-            VITE_FIREBASE_API_KEY \
-            VITE_FIREBASE_AUTH_DOMAIN \
-            VITE_FIREBASE_PROJECT_ID \
-            VITE_FIREBASE_STORAGE_BUCKET \
-            VITE_FIREBASE_MESSAGING_SENDER_ID \
-            VITE_FIREBASE_APP_ID
-          do
-            if [ -z "${!KEY:-}" ]; then
-              echo "ERROR: Missing GitHub Secret: $KEY" >&2
-              exit 1
-            fi
-          done
-
-          echo "All Firebase secrets are configured."
-
-      - name: Install Dependencies
+      - name: Install Exact Locked Dependencies
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           npm ci
 
-      - name: Build and Sync Capacitor Android
+      - name: Build Web App and Sync Android
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           npm run cap:sync
 
-      - name: Verify Android Project
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -s "$PROJECT_DIR/android/gradlew"
-          test -s "$PROJECT_DIR/android/app/build.gradle"
-          test -d "$PROJECT_DIR/android/app/src/main"
-          chmod +x "$PROJECT_DIR/android/gradlew"
-
-      - name: Assemble Fresh Debug APK
+      - name: Build NEW Debug APK
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR/android"
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug
 
-      - name: Verify New APK
+      - name: Verify APK and Record Source Identity
+        id: apk
         shell: bash
         run: |
           set -euo pipefail
           APK="$PROJECT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -s "$APK" ]; then
-            echo "ERROR: APK was not generated or is empty." >&2
+            echo "::error::APK missing or empty. Build did not produce a new APK."
             exit 1
           fi
 
-          echo "NEW APK GENERATED SUCCESSFULLY"
+          echo "NEW APK BUILT FROM friends-fund-professional-update.zip"
           ls -lh "$APK"
           sha256sum "$APK"
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Latest Friends Fund APK
+      - name: Upload NEW Friends Fund APK
         uses: actions/upload-artifact@v4
         with:
-          name: friends-fund-new-apk-${{ github.run_number }}
-          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          name: friends-fund-professional-update-apk-${{ github.run_number }}
+          path: ${{ steps.apk.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 14
