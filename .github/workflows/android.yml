@@ -1,5 +1,5 @@
 
-name: Build NEW Friends Fund APK
+name: Friends Fund - Android APK Build
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ jobs:
   build:
     name: Build Friends Fund APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
 
     env:
       PROJECT_ZIP: friends-fund-full-v2.zip
@@ -32,263 +32,275 @@ jobs:
 
     steps:
 
-      # 1. Checkout repository
+      # 1. Checkout
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # 2. Build identity
-      - name: Print Build Information
+      # 2. Build information
+      - name: Build Information
         shell: bash
         run: |
           set -e
-
-          echo "================================"
           echo "FRIENDS FUND APK BUILD"
-          echo "================================"
-
-          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Commit: $(git rev-parse HEAD)"
           echo "Branch: $GITHUB_REF_NAME"
-          echo "Commit: $(git rev-parse --short HEAD)"
           echo "Run: $GITHUB_RUN_NUMBER"
 
       # 3. Verify ZIP
       - name: Verify Project ZIP
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           ZIP="$GITHUB_WORKSPACE/$PROJECT_ZIP"
 
-          if [ ! -f "$ZIP" ]; then
-            echo "::error::Project ZIP not found: $PROJECT_ZIP"
-            exit 1
-          fi
-
           if [ ! -s "$ZIP" ]; then
-            echo "::error::Project ZIP is empty."
+            echo "::error::Missing project ZIP: $PROJECT_ZIP"
             exit 1
           fi
 
           unzip -t "$ZIP"
+          sha256sum "$ZIP"
 
-          echo "ZIP verified successfully."
-
-      # 4. Extract project
-      - name: Extract Project
+      # 4. Extract
+      - name: Extract Full V2 Project
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          BUILD_DIR="$GITHUB_WORKSPACE/build_src"
+          BUILD="$GITHUB_WORKSPACE/build_src"
+          rm -rf "$BUILD"
+          mkdir -p "$BUILD"
 
-          rm -rf "$BUILD_DIR"
-          mkdir -p "$BUILD_DIR"
+          unzip -q "$GITHUB_WORKSPACE/$PROJECT_ZIP" -d "$BUILD"
 
-          unzip -q "$GITHUB_WORKSPACE/$PROJECT_ZIP" -d "$BUILD_DIR"
-
-          if [ ! -f "$BUILD_DIR/package.json" ]; then
+          if [ ! -f "$BUILD/package.json" ]; then
             shopt -s dotglob nullglob
-
-            ITEMS=("$BUILD_DIR"/*)
+            ITEMS=("$BUILD"/*)
 
             if [ "${#ITEMS[@]}" -eq 1 ] &&
                [ -d "${ITEMS[0]}" ]; then
-
-              INNER="${ITEMS[0]}"
               TEMP="$GITHUB_WORKSPACE/temp_project"
-
               mkdir -p "$TEMP"
-              cp -a "$INNER/." "$TEMP/"
-
-              rm -rf "$BUILD_DIR"
-              mv "$TEMP" "$BUILD_DIR"
+              cp -a "${ITEMS[0]}/." "$TEMP/"
+              rm -rf "$BUILD"
+              mv "$TEMP" "$BUILD"
             fi
           fi
 
-          if [ ! -f "$BUILD_DIR/package.json" ]; then
-            echo "::error::package.json missing from ZIP."
-            exit 1
-          fi
+          test -f "$BUILD/package.json"
+          test -f "$BUILD/android/gradlew"
 
-          if [ ! -d "$BUILD_DIR/android" ]; then
-            echo "::error::Android folder missing."
-            exit 1
-          fi
+          echo "Project extracted."
 
-          echo "Project extracted successfully."
-
-      # 5. Apply optional overrides
-      - name: Apply Overrides
+      # 5. Optional overrides
+      - name: Apply Source Overrides
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          BUILD_DIR="$GITHUB_WORKSPACE/build_src"
-          OVERRIDE_DIR="$GITHUB_WORKSPACE/overrides"
+          BUILD="$GITHUB_WORKSPACE/build_src"
+          OVERRIDE="$GITHUB_WORKSPACE/overrides"
 
-          if [ -d "$OVERRIDE_DIR" ]; then
-            cp -a "$OVERRIDE_DIR/." "$BUILD_DIR/"
+          if [ -d "$OVERRIDE" ]; then
+            cp -a "$OVERRIDE/." "$BUILD/"
             echo "Overrides applied."
           else
-            echo "No overrides folder."
+            echo "No overrides found."
           fi
 
-      # 6. Setup Node.js
-      - name: Setup Node.js 22
+      # 6. Setup Node
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
       # 7. Setup Java
-      - name: Setup Java 21
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
-      # 8. Setup Gradle
+      # 8. Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # 9. Install dependencies
+      # 9. Check Firebase secrets
+      - name: Verify Firebase Configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for KEY in \
+            VITE_FIREBASE_API_KEY \
+            VITE_FIREBASE_AUTH_DOMAIN \
+            VITE_FIREBASE_PROJECT_ID \
+            VITE_FIREBASE_STORAGE_BUCKET \
+            VITE_FIREBASE_MESSAGING_SENDER_ID \
+            VITE_FIREBASE_APP_ID
+          do
+            if [ -z "${!KEY:-}" ]; then
+              echo "::error::Missing GitHub Secret: $KEY"
+              exit 1
+            fi
+          done
+
+          echo "Firebase configuration present."
+
+      # 10. Install dependencies
       - name: Install Dependencies
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           cd "$GITHUB_WORKSPACE/build_src"
 
-          npm install --no-audit --no-fund
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
 
-          echo "Dependencies installed."
-
-      # 10. Verify Vite
-      - name: Verify Web Build Tools
+      # 11. Verify tools
+      - name: Verify Build Tools
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           cd "$GITHUB_WORKSPACE/build_src"
 
-          if [ ! -x node_modules/.bin/vite ]; then
-            echo "::error::Vite is not installed."
+          test -x node_modules/.bin/vite
+
+          if [ ! -f capacitor.config.ts ] &&
+             [ ! -f capacitor.config.json ] &&
+             [ ! -f capacitor.config.js ]; then
+            echo "::error::Capacitor config missing."
             exit 1
           fi
 
-          echo "Vite is ready."
+          echo "Node: $(node --version)"
+          echo "NPM: $(npm --version)"
+          java -version
+          echo "Build tools verified."
 
-      # 11. Build web application
-      # Bypasses tsc errors; Vite transpiles TS/TSX.
-      - name: Build React Web App
+      # 12. Vite build
+      - name: Build React Web Application
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           cd "$GITHUB_WORKSPACE/build_src"
 
           npx vite build
 
-          if [ ! -d dist ]; then
-            echo "::error::Vite dist folder was not generated."
-            exit 1
-          fi
+          test -d dist
 
-          echo "Web application built successfully."
+          echo "Vite production build successful."
 
-      # 12. Verify Capacitor
-      - name: Verify Capacitor
-        shell: bash
-        run: |
-          set -e
-
-          cd "$GITHUB_WORKSPACE/build_src"
-
-          if [ ! -f capacitor.config.ts ] &&
-             [ ! -f capacitor.config.json ] &&
-             [ ! -f capacitor.config.js ]; then
-
-            echo "::error::Capacitor config missing."
-            exit 1
-          fi
-
-          echo "Capacitor configuration found."
-
-      # 13. Sync Android
+      # 13. Capacitor sync
       - name: Capacitor Android Sync
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           cd "$GITHUB_WORKSPACE/build_src"
 
           npx cap sync android
 
-          echo "Capacitor Android sync successful."
+          echo "Capacitor sync successful."
 
       # 14. Verify Android
-      - name: Verify Android Files
+      - name: Verify Android Project
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           cd "$GITHUB_WORKSPACE/build_src"
 
-          if [ ! -f android/gradlew ]; then
-            echo "::error::Gradle wrapper missing."
-            exit 1
-          fi
+          test -s android/gradlew
 
           if [ ! -f android/app/build.gradle ] &&
              [ ! -f android/app/build.gradle.kts ]; then
-            echo "::error::App Gradle file missing."
+            echo "::error::Android app Gradle file missing."
             exit 1
           fi
 
           chmod +x android/gradlew
 
-          echo "Android files verified."
+          echo "Gradle wrapper:"
+          cat android/gradle/wrapper/gradle-wrapper.properties
 
-      # 15. Build APK
-      - name: Build Debug APK
+          echo "Android project verified."
+
+      # 15. Capture Gradle diagnostics
+      - name: Build Debug APK With Diagnostics
+        id: gradle_build
         shell: bash
         run: |
-          set -e
+          set -uo pipefail
 
           cd "$GITHUB_WORKSPACE/build_src/android"
 
+          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
+
+          LOG="$GITHUB_WORKSPACE/diagnostics/gradle-build.log"
+
+          echo "Starting Android Gradle build..."
+
           ./gradlew assembleDebug \
             --no-daemon \
-            --stacktrace
+            --stacktrace \
+            --info \
+            --warning-mode all \
+            2>&1 | tee "$LOG"
 
-          echo "Gradle APK build successful."
+          RESULT=${PIPESTATUS[0]}
+
+          echo "exit_code=$RESULT" >> "$GITHUB_OUTPUT"
+
+          if [ "$RESULT" -ne 0 ]; then
+            echo "::error::Gradle APK build failed. See diagnostic log artifact."
+            exit "$RESULT"
+          fi
+
+          echo "APK build completed."
 
       # 16. Verify APK
-      - name: Verify APK
+      - name: Verify Generated APK
+        if: success()
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          APK="$GITHUB_WORKSPACE/build_src/android/app/build/outputs/apk/debug/app-debug.apk"
+          APK="build_src/android/app/build/outputs/apk/debug/app-debug.apk"
 
-          if [ ! -f "$APK" ]; then
-            echo "::error::APK file not found."
+          if [ ! -s "$GITHUB_WORKSPACE/$APK" ]; then
+            echo "::error::APK missing or empty."
             exit 1
           fi
 
-          if [ ! -s "$APK" ]; then
-            echo "::error::APK file is empty."
-            exit 1
-          fi
-
-          echo "APK successfully generated."
-          ls -lh "$APK"
-          sha256sum "$APK"
+          ls -lh "$GITHUB_WORKSPACE/$APK"
+          sha256sum "$GITHUB_WORKSPACE/$APK"
 
       # 17. Upload APK
       - name: Upload Friends Fund APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Friends-Fund-APK-${{ github.run_number }}
           path: build_src/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
+
+      # 18. Always upload diagnostics
+      - name: Upload Build Diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Friends-Fund-Build-Diagnostics-${{ github.run_number }}
+          path: |
+            diagnostics/
+            build_src/android/app/build/reports/
+          if-no-files-found: ignore
           retention-days: 14
