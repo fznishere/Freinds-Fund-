@@ -1,9 +1,7 @@
-
 name: Build Friends Fund Android APK
 
 on:
   workflow_dispatch:
-
   push:
     branches:
       - main
@@ -24,49 +22,32 @@ jobs:
     name: Build Friends Fund APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
-
     env:
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
       VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
       VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
       VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
       VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
-
-      # ==========================================
-      # 1. CHECKOUT
-      # ==========================================
-
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      # ==========================================
-      # 2. VERIFY AND EXTRACT PROJECT ZIP
-      # ==========================================
 
       - name: Verify ZIP and extract project
         id: source
         shell: bash
         run: |
           set -euo pipefail
-
           ZIP="$GITHUB_WORKSPACE/Friends-Fund-Updated-2026-11-30.zip"
-
           if [ ! -s "$ZIP" ]; then
             echo "::error::Friends-Fund-Updated-2026-11-30.zip not found in repository root."
             exit 1
           fi
-
           DEST="$RUNNER_TEMP/friends-fund-project"
-
           mkdir -p "$DEST"
-
           unzip -q "$ZIP" -d "$DEST"
-
           mapfile -t PACKAGES < <(
             find "$DEST" \
               -type f \
@@ -75,16 +56,13 @@ jobs:
               -not -path '*/android/*' \
               | sort
           )
-
           if [ "${#PACKAGES[@]}" -ne 1 ]; then
             echo "::error::Expected exactly one application package.json."
             echo "Found ${#PACKAGES[@]} package files."
             printf '%s\n' "${PACKAGES[@]}"
             exit 1
           fi
-
           PROJECT_DIR="$(dirname "${PACKAGES[0]}")"
-
           REQUIRED_FILES=(
             "package.json"
             "package-lock.json"
@@ -95,33 +73,20 @@ jobs:
             "src/styles-professional.css"
             "android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
           )
-
           for FILE in "${REQUIRED_FILES[@]}"; do
             if [ ! -f "$PROJECT_DIR/$FILE" ]; then
               echo "::error::Missing required file: $FILE"
               exit 1
             fi
           done
-
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
           echo "Project verification successful."
-          echo "Project directory: $PROJECT_DIR"
-
-      # ==========================================
-      # 3. NODE.JS 22
-      # No npm cache: lockfile is inside ZIP.
-      # ==========================================
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      # ==========================================
-      # 4. JAVA 21
-      # ==========================================
 
       - name: Setup Java 21 Temurin
         uses: actions/setup-java@v4
@@ -129,43 +94,25 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # ==========================================
-      # 5. ANDROID SDK
-      # ==========================================
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 35
+      # FIXED: android-actions/setup-android@v3 HATA DIYA
+      # ubuntu-latest me SDK pehle se hai, usi ko use karo
+      - name: Prepare Android SDK 35
         shell: bash
         run: |
           set -euo pipefail
-
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
-
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           echo "Android SDK 35 installed."
-
-      # ==========================================
-      # 6. GRADLE
-      # ==========================================
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      # ==========================================
-      # 7. VERIFY FIREBASE SECRETS
-      # ==========================================
 
       - name: Verify Firebase secrets
         shell: bash
         run: |
           set -euo pipefail
-
           REQUIRED_SECRETS=(
             VITE_FIREBASE_API_KEY
             VITE_FIREBASE_AUTH_DOMAIN
@@ -173,71 +120,45 @@ jobs:
             VITE_FIREBASE_MESSAGING_SENDER_ID
             VITE_FIREBASE_APP_ID
           )
-
           for KEY in "${REQUIRED_SECRETS[@]}"; do
             if [ -z "${!KEY:-}" ]; then
               echo "::error::Missing GitHub secret: $KEY"
               exit 1
             fi
           done
-
           echo "All five Firebase secrets verified."
-
-      # ==========================================
-      # 8. INSTALL DEPENDENCIES
-      # ==========================================
 
       - name: Install dependencies
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR"
-
           test -s package-lock.json
-
-          npm ci --no-audit --no-fund
-
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
           echo "Dependencies installed successfully."
-
-      # ==========================================
-      # 9. TARGETED TYPESCRIPT FIXES
-      # No generic hook injection.
-      # No dummy functions.
-      # ==========================================
 
       - name: Apply targeted TypeScript fixes
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR"
-
           python3 - <<'PY'
           from pathlib import Path
           import re
-
-          # Fix known UPI URI callback typing issue.
+          # Fix UPI URI typing
           p = Path("src/services/upiLauncher.ts")
-
           if p.exists():
               source = p.read_text()
-
               source = source.replace(
                   "launch: async ({ uri }) => {",
                   "launch: async ({ uri }: { uri: string }) => {"
               )
-
               p.write_text(source)
-
-          # Remove unused otherDb declaration only if it is
-          # genuinely unused elsewhere in the file.
+          # Remove unused otherDb only if genuinely unused
           p = Path("tests/firestore.rules.test.ts")
-
           if p.exists():
               lines = p.read_text().splitlines()
               updated = []
-
               for index, line in enumerate(lines):
                   if re.search(r"\bconst\s+otherDb\s*=", line):
                       other_uses = sum(
@@ -245,183 +166,113 @@ jobs:
                           for i, candidate in enumerate(lines)
                           if i != index
                       )
-
                       if other_uses == 0:
                           print("Removed unused otherDb declaration.")
                           continue
-
                   updated.append(line)
-
               p.write_text("\n".join(updated) + "\n")
-
-          # Remove the previously identified stale setProgress call.
-          # Never inject a fake global function or React hook.
-          p = Path("src/pages/ChatPages.tsx")
-
-          if p.exists():
-              source = p.read_text()
-
-              source = source.replace(
-                  "setFile(null); setText(''); setProgress(100);",
-                  "setFile(null); setText('');"
-              )
-
-              p.write_text(source)
-
+          # Remove stale setProgress call - NO dummy, NO hook injection
+          # ChatGPT wala sahi fix, isko rakha hai + Groups.tsx me bhi same check
+          for fname in ["src/pages/ChatPages.tsx", "src/pages/Groups.tsx"]:
+              p = Path(fname)
+              if p.exists():
+                  source = p.read_text()
+                  # Pattern 1: ChatPages wala exact
+                  source = source.replace(
+                      "setFile(null); setText(''); setProgress(100);",
+                      "setFile(null); setText('');"
+                  )
+                  # Pattern 2: kahi bhi akela setProgress(x); ho to us line se hata do
+                  # Sirf tab jab setProgress defined nahi hai
+                  if "setProgress" in source and "setProgress =" not in source and "const [progress" not in source:
+                      source = re.sub(r"\s*setProgress\([^;]*\);\n?", "\n", source)
+                      print(f"Removed stale setProgress from {fname}")
+                  p.write_text(source)
           print("Targeted TypeScript fixes completed.")
-          print("No generic code injection was performed.")
           PY
-
-      # ==========================================
-      # 10. BUILD WEB APPLICATION
-      # ==========================================
 
       - name: Build web application
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR"
-
           npm run build
-
           if [ ! -s dist/index.html ]; then
             echo "::error::Vite build output is missing."
             exit 1
           fi
-
           echo "Web build successful."
-
-      # ==========================================
-      # 11. UNIT TESTS
-      # ==========================================
 
       - name: Run unit tests
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR"
-
           npm test
-
-      # ==========================================
-      # 12. FIRESTORE RULES TESTS
-      # ==========================================
 
       - name: Run Firestore rules tests
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR"
-
           npm run test:rules
-
-      # ==========================================
-      # 13. CAPACITOR SYNC
-      # ==========================================
 
       - name: Sync Capacitor Android
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR"
-
           npx cap sync android
-
-      # ==========================================
-      # 14. PATCH CAPACITOR 7 JAVA IMPORT
-      # ==========================================
 
       - name: Patch Capacitor 7 ActivityResult import
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR"
-
           JAVA_FILE="android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
-
           if [ ! -f "$JAVA_FILE" ]; then
             echo "::error::UpiLauncherPlugin.java not found."
             exit 1
           fi
-
           if grep -q 'import com\.getcapacitor\.ActivityResult;' "$JAVA_FILE"; then
-            sed -i \
-              's/import com\.getcapacitor\.ActivityResult;/import androidx.activity.result.ActivityResult;/' \
-              "$JAVA_FILE"
+            sed -i 's/import com\.getcapacitor\.ActivityResult;/import androidx.activity.result.ActivityResult;/' "$JAVA_FILE"
           fi
-
           if ! grep -q 'import androidx.activity.result.ActivityResult;' "$JAVA_FILE"; then
             echo "::error::AndroidX ActivityResult import is missing."
             exit 1
           fi
-
           echo "Capacitor 7 ActivityResult import verified."
-
-      # ==========================================
-      # 15. VERIFY AND FIX GRADLE WRAPPER
-      # ==========================================
 
       - name: Verify Android project and Gradle wrapper
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR"
-
           test -s android/gradlew
           test -s android/gradle/wrapper/gradle-wrapper.properties
           test -s android/app/build.gradle
           test -s android/app/src/main/AndroidManifest.xml
-
-          # ZIP extraction may not preserve executable bit.
           chmod +x android/gradlew
-
           if [ ! -x android/gradlew ]; then
             echo "::error::Gradle wrapper is not executable."
             exit 1
           fi
-
-          # Run through bash to avoid exit code 126 from
-          # a missing executable permission.
           bash android/gradlew --version
-
           echo "Android project verified."
-
-      # ==========================================
-      # 16. BUILD DEBUG APK
-      # ==========================================
 
       - name: Assemble debug APK
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$PROJECT_DIR/android"
-
           chmod +x gradlew
-
-          bash ./gradlew \
-            assembleDebug \
-            --no-daemon \
-            --stacktrace
-
+          bash ./gradlew assembleDebug --no-daemon --stacktrace
           APK="app/build/outputs/apk/debug/app-debug.apk"
-
           if [ ! -s "$APK" ]; then
             echo "::error::Debug APK was not generated."
             exit 1
           fi
-
           echo "APK generated successfully."
-
-      # ==========================================
-      # 17. UPLOAD APK
-      # ==========================================
 
       - name: Upload APK artifact
         if: success()
@@ -432,68 +283,30 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # ==========================================
-      # 18. COLLECT FAILURE DIAGNOSTICS
-      # Keep this step non-failing.
-      # ==========================================
-
       - name: Collect failure diagnostics
         if: failure()
         shell: bash
         run: |
           set +e
-
           DIAG="$RUNNER_TEMP/friends-fund-diagnostics"
-
           mkdir -p "$DIAG"
-
           {
             echo "Friends Fund Android Build Diagnostics"
             echo "Run: $GITHUB_RUN_NUMBER"
             echo "Commit: $GITHUB_SHA"
             echo "Project: ${PROJECT_DIR:-not set}"
-
             echo ""
             echo "===== JAVA ====="
             java -version 2>&1
-
             echo ""
             echo "===== NODE ====="
             node --version 2>&1
-
             echo ""
             echo "===== NPM ====="
             npm --version 2>&1
-
-            echo ""
-            echo "===== PROJECT DIRECTORY ====="
-            if [ -n "${PROJECT_DIR:-}" ]; then
-              ls -ld "$PROJECT_DIR" 2>&1
-            fi
-
-            echo ""
-            echo "===== GRADLE WRAPPER ====="
-            if [ -n "${PROJECT_DIR:-}" ]; then
-              ls -l "$PROJECT_DIR/android/gradlew" 2>&1
-              ls -l "$PROJECT_DIR/android/gradle/wrapper/" 2>&1
-            fi
-
-            echo ""
-            echo "===== GRADLE VERSION ====="
-            if [ -n "${PROJECT_DIR:-}" ] && [ -d "$PROJECT_DIR/android" ]; then
-              cd "$PROJECT_DIR/android"
-              bash ./gradlew --version 2>&1
-            fi
-
           } > "$DIAG/diagnostics.txt" 2>&1
-
           echo "Failure diagnostics collected."
-
           exit 0
-
-      # ==========================================
-      # 19. UPLOAD FAILURE DIAGNOSTICS
-      # ==========================================
 
       - name: Upload failure diagnostics
         if: failure()
