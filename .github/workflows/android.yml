@@ -6,7 +6,7 @@ on:
     branches:
       - main
     paths:
-      - "Friends-Fund-Updated-2026-11-30.zip"
+      - "Friends-Fund-Updated-2026-11-30-fixed.zip"
       - ".github/workflows/android.yml"
       - "overrides/**"
 
@@ -40,11 +40,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ZIP="$GITHUB_WORKSPACE/Friends-Fund-Updated-2026-11-30.zip"
+          ZIP="$GITHUB_WORKSPACE/Friends-Fund-Updated-2026-11-30-fixed.zip"
           if [ ! -s "$ZIP" ]; then
-            echo "::error::Friends-Fund-Updated-2026-11-30.zip not found in repository root."
+            echo "::error::Friends-Fund-Updated-2026-11-30-fixed.zip not found in repository root."
+            echo "Files in root:"
+            ls -lh "$GITHUB_WORKSPACE"/*.zip || true
             exit 1
           fi
+          echo "ZIP found:"
+          ls -lh "$ZIP"
+          sha256sum "$ZIP"
           DEST="$RUNNER_TEMP/friends-fund-project"
           mkdir -p "$DEST"
           unzip -q "$ZIP" -d "$DEST"
@@ -94,8 +99,6 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # FIXED: android-actions/setup-android@v3 HATA DIYA
-      # ubuntu-latest me SDK pehle se hai, usi ko use karo
       - name: Prepare Android SDK 35
         shell: bash
         run: |
@@ -145,7 +148,6 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
-          # Fix UPI URI typing
           p = Path("src/services/upiLauncher.ts")
           if p.exists():
               source = p.read_text()
@@ -154,7 +156,6 @@ jobs:
                   "launch: async ({ uri }: { uri: string }) => {"
               )
               p.write_text(source)
-          # Remove unused otherDb only if genuinely unused
           p = Path("tests/firestore.rules.test.ts")
           if p.exists():
               lines = p.read_text().splitlines()
@@ -167,26 +168,19 @@ jobs:
                           if i != index
                       )
                       if other_uses == 0:
-                          print("Removed unused otherDb declaration.")
                           continue
                   updated.append(line)
               p.write_text("\n".join(updated) + "\n")
-          # Remove stale setProgress call - NO dummy, NO hook injection
-          # ChatGPT wala sahi fix, isko rakha hai + Groups.tsx me bhi same check
           for fname in ["src/pages/ChatPages.tsx", "src/pages/Groups.tsx"]:
               p = Path(fname)
               if p.exists():
                   source = p.read_text()
-                  # Pattern 1: ChatPages wala exact
                   source = source.replace(
                       "setFile(null); setText(''); setProgress(100);",
                       "setFile(null); setText('');"
                   )
-                  # Pattern 2: kahi bhi akela setProgress(x); ho to us line se hata do
-                  # Sirf tab jab setProgress defined nahi hai
                   if "setProgress" in source and "setProgress =" not in source and "const [progress" not in source:
                       source = re.sub(r"\s*setProgress\([^;]*\);\n?", "\n", source)
-                      print(f"Removed stale setProgress from {fname}")
                   p.write_text(source)
           print("Targeted TypeScript fixes completed.")
           PY
@@ -253,10 +247,6 @@ jobs:
           test -s android/app/build.gradle
           test -s android/app/src/main/AndroidManifest.xml
           chmod +x android/gradlew
-          if [ ! -x android/gradlew ]; then
-            echo "::error::Gradle wrapper is not executable."
-            exit 1
-          fi
           bash android/gradlew --version
           echo "Android project verified."
 
@@ -266,7 +256,7 @@ jobs:
           set -euo pipefail
           cd "$PROJECT_DIR/android"
           chmod +x gradlew
-          bash ./gradlew assembleDebug --no-daemon --stacktrace
+          bash ./gradlew clean assembleDebug --no-daemon --stacktrace
           APK="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -s "$APK" ]; then
             echo "::error::Debug APK was not generated."
@@ -294,16 +284,6 @@ jobs:
             echo "Friends Fund Android Build Diagnostics"
             echo "Run: $GITHUB_RUN_NUMBER"
             echo "Commit: $GITHUB_SHA"
-            echo "Project: ${PROJECT_DIR:-not set}"
-            echo ""
-            echo "===== JAVA ====="
-            java -version 2>&1
-            echo ""
-            echo "===== NODE ====="
-            node --version 2>&1
-            echo ""
-            echo "===== NPM ====="
-            npm --version 2>&1
           } > "$DIAG/diagnostics.txt" 2>&1
           echo "Failure diagnostics collected."
           exit 0
