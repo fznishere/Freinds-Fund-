@@ -1,21 +1,12 @@
+
 name: FRIENDS FUND Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
-    paths:
-      - "src/**"
-      - "public/**"
-      - "android/**"
-      - "tests/**"
-      - "firestore.rules"
-      - "firestore.indexes.json"
-      - "firebase.json"
-      - "package.json"
-      - "package-lock.json"
-      - "capacitor.config.ts"
-      - ".github/workflows/android.yml"
+    branches:
+      - main
+      - master
 
 permissions:
   contents: read
@@ -26,102 +17,177 @@ concurrency:
 
 jobs:
   build:
-    name: Test and build Android APK
+    name: Validate, test and build Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
+
     env:
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
       VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
       VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
       VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
       VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate required project files
+      - name: Locate and validate FRIENDS FUND project
+        id: locate
         shell: bash
         run: |
-          set -euo pipefail
-          for FILE in package.json package-lock.json capacitor.config.ts firestore.rules firebase.json android/gradlew android/app/src/main/AndroidManifest.xml; do
-            test -s "$FILE" || { echo "::error::Missing required file: $FILE"; exit 1; }
-          done
+          set -Eeuo pipefail
 
-      - name: Setup Node.js 22
+          found=""
+
+          while IFS= read -r manifest; do
+            candidate="$(dirname "${manifest#./}")"
+            [[ -n "$candidate" ]] || candidate="."
+
+            if [[ -s "$candidate/package-lock.json" \
+              && -s "$candidate/capacitor.config.ts" \
+              && -s "$candidate/src/main.tsx" \
+              && -s "$candidate/android/gradlew" \
+              && -s "$candidate/android/app/build.gradle" \
+              && -s "$candidate/firestore.rules" \
+              && -s "$candidate/firebase.json" ]]; then
+              found="$candidate"
+              break
+            fi
+          done < <(find . -type f -name package.json \
+            -not -path '*/node_modules/*' \
+            -not -path '*/.git/*' | sort)
+
+          if [[ -z "$found" ]]; then
+            echo "::error::FRIENDS FUND project files were not found."
+            echo "Upload the complete project ZIP into this repository."
+            find . -type f -name package.json \
+              -not -path '*/node_modules/*' \
+              -not -path '*/.git/*' -print || true
+            exit 1
+          fi
+
+          echo "project_dir=$found" >> "$GITHUB_OUTPUT"
+          echo "Using project directory: $found"
+
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 22
           cache: npm
+          cache-dependency-path: ${{ steps.locate.outputs.project_dir }}/package-lock.json
 
-      - name: Setup Java 21
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: '21'
 
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK packages
+      - name: Accept Android SDK licences and install packages
         shell: bash
         run: |
-          set -euo pipefail
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -Eeuo pipefail
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Verify Firebase build configuration
+      - name: Verify Firebase GitHub secrets
         shell: bash
         run: |
-          set -euo pipefail
-          for KEY in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
-            if [ -z "${!KEY:-}" ]; then echo "::error::Missing GitHub Actions secret: $KEY"; exit 1; fi
+          set -Eeuo pipefail
+
+          missing=()
+
+          for key in \
+            VITE_FIREBASE_API_KEY \
+            VITE_FIREBASE_AUTH_DOMAIN \
+            VITE_FIREBASE_PROJECT_ID \
+            VITE_FIREBASE_MESSAGING_SENDER_ID \
+            VITE_FIREBASE_APP_ID; do
+
+            if [[ -z "${!key:-}" ]]; then
+              missing+=("$key")
+            fi
           done
 
-      - name: Install dependencies
+          if (( ${#missing[@]} > 0 )); then
+            printf '::error::Missing GitHub Actions secrets: %s\n' "${missing[*]}"
+            echo "Add secrets under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Install npm dependencies
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         run: npm ci --no-audit --no-fund
 
-      - name: Build web app
+      - name: Build web application
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         run: npm run build
 
-      - name: Run unit tests
+      - name: Run application unit tests
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         run: npm test
 
-      - name: Run Firestore rules tests
+      - name: Run Firestore security rules tests
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         run: npm run test:rules
 
-      - name: Sync Capacitor Android
+      - name: Sync Capacitor Android project
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         run: npx cap sync android
 
-      - name: Verify Android project
+      - name: Verify Android wrapper and project files
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+
           test -s android/gradlew
+          test -s android/gradle/wrapper/gradle-wrapper.properties
+          test -s android/settings.gradle
+          test -s android/build.gradle
           test -s android/app/build.gradle
+          test -s android/app/src/main/AndroidManifest.xml
+
           chmod +x android/gradlew
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Assemble debug APK
-        working-directory: android
+        working-directory: ${{ steps.locate.outputs.project_dir }}/android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK
+      - name: Verify APK output
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+
+          test -s "$APK"
+
+          echo "APK generated successfully:"
+          ls -lh "$APK"
+
+      - name: Upload Android debug APK
         uses: actions/upload-artifact@v4
         with:
           name: friends-fund-debug-apk-${{ github.run_number }}
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.locate.outputs.project_dir }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Firebase security files
+      - name: Upload Firebase deployment files
         uses: actions/upload-artifact@v4
         with:
-          name: friends-fund-firestore-security-${{ github.run_number }}
+          name: friends-fund-firebase-files-${{ github.run_number }}
           path: |
-            firestore.rules
-            firestore.indexes.json
-            firebase.json
+            ${{ steps.locate.outputs.project_dir }}/firestore.rules
+            ${{ steps.locate.outputs.project_dir }}/firestore.indexes.json
+            ${{ steps.locate.outputs.project_dir }}/firebase.json
           if-no-files-found: error
           retention-days: 30
