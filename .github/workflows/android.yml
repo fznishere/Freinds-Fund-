@@ -305,9 +305,38 @@ jobs:
           fi
           echo "Required Firebase web configuration secrets are present."
 
-      - name: Install project dependencies
+      - name: Repair and verify npm lockfile
         working-directory: build_src
-        run: npm ci --no-audit --no-fund
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "Checking package.json and package-lock.json consistency..."
+          # The supplied project ZIP has @capacitor/app in package.json, but
+          # its lockfile is missing the resolved package entry. Regenerate the
+          # lockfile from package.json before npm ci; do not bypass npm ci.
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --prefer-online
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const all = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+          const locked = lock.packages?.[''] || {};
+          const lockedAll = { ...(locked.dependencies || {}), ...(locked.devDependencies || {}) };
+          const missing = Object.keys(all).filter(name => !lockedAll[name]);
+          if (missing.length) {
+            console.error('Lockfile still missing root dependencies:', missing.join(', '));
+            process.exit(1);
+          }
+          const app = lock.packages?.['node_modules/@capacitor/app'];
+          if (all['@capacitor/app'] && !app?.version) {
+            console.error('Lockfile does not contain a resolved @capacitor/app package.');
+            process.exit(1);
+          }
+          console.log('package.json and package-lock.json root dependencies are synchronized.');
+          console.log('@capacitor/app locked version:', app?.version || 'not declared');
+          NODE
+          echo "Installing exactly from the repaired lockfile..."
+          npm ci --no-audit --no-fund
 
       - name: Build React and TypeScript application
         working-directory: build_src
