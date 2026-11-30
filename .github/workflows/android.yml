@@ -20,7 +20,7 @@ jobs:
   build:
     name: Build Friends Fund APK
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
 
     env:
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
@@ -33,21 +33,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify and extract updated project ZIP
+      - name: Verify and extract project ZIP
         id: source
         shell: bash
         run: |
           set -euo pipefail
-
           ZIP="$GITHUB_WORKSPACE/Friends-Fund-Updated-2026-11-30-LOGIN-FIX.zip"
           if [ ! -s "$ZIP" ]; then
-            echo "::error::Upload Friends-Fund-Updated-2026-11-30-LOGIN-FIX.zip to the repository root."
+            echo "::error::Missing Friends-Fund-Updated-2026-11-30-LOGIN-FIX.zip in repository root."
             exit 1
           fi
-
-          echo "Selected project archive:"
-          ls -lh "$ZIP"
-          sha256sum "$ZIP"
 
           DEST="$RUNNER_TEMP/friends-fund-project"
           mkdir -p "$DEST"
@@ -58,67 +53,50 @@ jobs:
               -not -path '*/node_modules/*' \
               -not -path '*/android/*' | sort
           )
-
           if [ "${#PACKAGES[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one application package.json; found ${#PACKAGES[@]}."
+            echo "::error::Expected one application package.json; found ${#PACKAGES[@]}."
             printf '%s\n' "${PACKAGES[@]}"
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "${PACKAGES[0]}")"
-
           REQUIRED_FILES=(
-            "package.json"
-            "package-lock.json"
-            "firebase.json"
-            "firestore.rules"
-            "capacitor.config.ts"
-            "src/firebase.ts"
-            "src/services/auth.ts"
-            "android/gradlew"
-            "android/app/build.gradle"
-            "android/app/src/main/AndroidManifest.xml"
-            "android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
-            "tests/finance.test.ts"
-            "tests/firestore.rules.test.ts"
+            package.json package-lock.json firebase.json firestore.rules
+            capacitor.config.ts src/firebase.ts src/services/auth.ts
+            android/gradlew android/build.gradle android/app/build.gradle
+            android/variables.gradle android/app/src/main/AndroidManifest.xml
+            android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java
+            tests/finance.test.ts tests/firestore.rules.test.ts
           )
-
           for FILE in "${REQUIRED_FILES[@]}"; do
             if [ ! -s "$PROJECT_DIR/$FILE" ]; then
-              echo "::error::Required project file missing or empty: $FILE"
+              echo "::error::Required file missing or empty: $FILE"
               exit 1
             fi
           done
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Project ZIP verification passed."
+          echo "Project archive and required files verified."
 
       - name: Verify Firebase secrets
         shell: bash
         run: |
           set -euo pipefail
-          REQUIRED_SECRETS=(
-            VITE_FIREBASE_API_KEY
-            VITE_FIREBASE_AUTH_DOMAIN
-            VITE_FIREBASE_PROJECT_ID
-            VITE_FIREBASE_MESSAGING_SENDER_ID
+          for KEY in \
+            VITE_FIREBASE_API_KEY \
+            VITE_FIREBASE_AUTH_DOMAIN \
+            VITE_FIREBASE_PROJECT_ID \
+            VITE_FIREBASE_MESSAGING_SENDER_ID \
             VITE_FIREBASE_APP_ID
-          )
-
-          for KEY in "${REQUIRED_SECRETS[@]}"; do
+          do
             if [ -z "${!KEY:-}" ]; then
-              echo "::error::Missing or empty GitHub Actions secret: $KEY"
+              echo "::error::Missing or empty repository secret: $KEY"
               exit 1
             fi
           done
-
           echo "All five required Firebase secrets are present."
-          echo "Firebase project ID is configured (value intentionally hidden)."
 
-      # IMPORTANT: Do not enable setup-node's npm cache here.
-      # The app ZIP is extracted under RUNNER_TEMP, outside GITHUB_WORKSPACE.
-      # setup-node cache-dependency-path/hashFiles cannot resolve that lockfile.
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -130,27 +108,59 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      # Do not use android-actions/setup-android here.
+      # Its default package list includes the obsolete SDK package "tools".
+      - name: Configure preinstalled Android SDK
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK is not present on this GitHub runner."
+            exit 1
+          fi
+
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::Could not locate sdkmanager under $SDK_ROOT/cmdline-tools."
+            find "$SDK_ROOT" -maxdepth 4 -type f -name sdkmanager -print || true
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "SDK root: $SDK_ROOT"
+          echo "SDK manager: $SDKMANAGER"
+          "$SDKMANAGER" --version
+
+          # Accept licenses without requesting the removed 'tools' package.
+          set +o pipefail
+          if yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null; then
+            echo "Android SDK licenses accepted."
+          else
+            echo "::error::Android SDK license acceptance failed."
+            exit 1
+          fi
+          set -o pipefail
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install project dependencies
+      - name: Install npm dependencies
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           npm ci --no-audit --no-fund
 
-      - name: Build web application with Firebase configuration
+      - name: Build web app
         shell: bash
         run: |
           set -euo pipefail
@@ -158,14 +168,14 @@ jobs:
           npm run build
           test -s dist/index.html
 
-      - name: Run unit tests
+      - name: Run finance unit tests
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           npm test
 
-      - name: Run Firestore security rules tests
+      - name: Run Firestore rules tests
         shell: bash
         run: |
           set -euo pipefail
@@ -179,62 +189,66 @@ jobs:
           cd "$PROJECT_DIR"
           npx cap sync android
 
-      - name: Verify Android project
+      - name: Verify Android toolchain and project
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           chmod +x android/gradlew
           test -s android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java
-          bash android/gradlew --version
+          java -version
+          "$ANDROID_HOME/platform-tools/adb" version
+          cd android
+          bash ./gradlew --version
 
-      - name: Assemble debug APK
+      - name: Build debug APK
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR/android"
           bash ./gradlew clean assembleDebug --no-daemon --stacktrace
-
           APK="app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK"
-          echo "APK built successfully:"
+          if [ ! -s "$APK" ]; then
+            echo "::error::Gradle completed but debug APK was not produced."
+            exit 1
+          fi
           ls -lh "$APK"
           sha256sum "$APK"
 
-      - name: Upload APK artifact
+      - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Friends-Fund-LOGIN-FIX-APK-run${{ github.run_number }}
+          name: Friends-Fund-LOGIN-FIX-APK-${{ github.run_number }}
           path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Collect failure diagnostics
+      - name: Collect build diagnostics
         if: failure()
         shell: bash
         run: |
           set +e
-          DIAG="$RUNNER_TEMP/friends-fund-diagnostics"
-          mkdir -p "$DIAG"
+          OUT="$RUNNER_TEMP/friends-fund-diagnostics"
+          mkdir -p "$OUT"
           {
-            echo "Run: $GITHUB_RUN_NUMBER"
+            echo "Workflow run: $GITHUB_RUN_NUMBER"
             echo "Commit: $GITHUB_SHA"
-            echo "Workflow: $GITHUB_WORKFLOW"
-            java -version 2>&1
-            node --version 2>&1
-            npm --version 2>&1
-            if [ -n "${PROJECT_DIR:-}" ] && [ -d "$PROJECT_DIR/android" ]; then
-              cd "$PROJECT_DIR/android"
-              bash ./gradlew --version 2>&1
+            echo "Runner: $RUNNER_OS"
+            node --version
+            npm --version
+            java -version
+            echo "ANDROID_HOME=${ANDROID_HOME:-not-set}"
+            if [ -n "${ANDROID_HOME:-}" ]; then
+              find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -type f -name sdkmanager -print
             fi
-          } > "$DIAG/diagnostics.txt"
+          } > "$OUT/diagnostics.txt" 2>&1
 
-      - name: Upload failure diagnostics
+      - name: Upload build diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: Friends-Fund-Build-Diagnostics-run${{ github.run_number }}
+          name: Friends-Fund-Diagnostics-${{ github.run_number }}
           path: ${{ runner.temp }}/friends-fund-diagnostics/
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 14
