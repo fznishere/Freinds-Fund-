@@ -32,12 +32,25 @@ jobs:
       VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
       VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
       VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Initialize diagnostics
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
+          {
+            echo "Workflow run: $GITHUB_RUN_NUMBER"
+            echo "Commit: $GITHUB_SHA"
+            echo "Runner: $RUNNER_OS"
+            echo "Started: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          } > "$GITHUB_WORKSPACE/diagnostics/runner-info.txt"
 
       - name: Choose project source (ZIP or repository files)
         id: source
@@ -203,15 +216,74 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      - name: Prepare Android SDK (GitHub-hosted runner)
         shell: bash
         run: |
           set -Eeuo pipefail
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+          # GitHub Ubuntu runners already include Android SDK. Avoid the
+          # setup-android action that failed while updating command-line tools.
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          mkdir -p "$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/emulator" >> "$GITHUB_PATH"
+
+          SDKMANAGER=""
+          for CANDIDATE in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT/tools/bin/sdkmanager" \
+            "$(command -v sdkmanager 2>/dev/null || true)" \
+            "$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -perm -u+x -print -quit 2>/dev/null || true)"; do
+            if [[ -n "$CANDIDATE" && -x "$CANDIDATE" ]]; then
+              SDKMANAGER="$CANDIDATE"
+              break
+            fi
+          done
+
+          if [[ -z "$SDKMANAGER" ]]; then
+            echo "::error::Android sdkmanager was not found on the GitHub-hosted Ubuntu runner."
+            echo "ANDROID_HOME=$SDK_ROOT"
+            find "$SDK_ROOT" -maxdepth 4 -type f -name sdkmanager -print 2>/dev/null || true
+            exit 1
+          fi
+
+          echo "Using sdkmanager: $SDKMANAGER"
+          "$SDKMANAGER" --version
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+
+          INSTALLED=0
+          for ATTEMPT in 1 2 3; do
+            echo "Installing Android SDK packages (attempt $ATTEMPT/3)..."
+            if "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+              "platform-tools" \
+              "platforms;android-35" \
+              "build-tools;35.0.0"; then
+              INSTALLED=1
+              break
+            fi
+            echo "::warning::Android SDK package installation attempt $ATTEMPT failed."
+            sleep 15
+          done
+
+          if [[ "$INSTALLED" -ne 1 ]]; then
+            echo "::error::Could not install required Android SDK packages after 3 attempts."
+            exit 1
+          fi
+
+          test -d "$SDK_ROOT/platforms/android-35"
+          test -d "$SDK_ROOT/build-tools/35.0.0"
+          test -x "$SDK_ROOT/platform-tools/adb"
+          echo "Android SDK platform 35, build-tools 35.0.0 and platform-tools verified."
+          {
+            echo "### Android SDK"
+            echo "- SDK root: $SDK_ROOT"
+            echo "- Platform: android-35"
+            echo "- Build tools: 35.0.0"
+            echo "- sdkmanager: $SDKMANAGER"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify Firebase build configuration
         shell: bash
