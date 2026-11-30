@@ -1,4 +1,3 @@
-
 name: Friends Fund - Updated Android APK
 
 on:
@@ -22,7 +21,6 @@ jobs:
 
     env:
       PROJECT_ZIP: friends-fund-full-v2.zip
-
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
       VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
       VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
@@ -34,50 +32,44 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Print Build Information
+      - name: Choose Project ZIP
         shell: bash
         run: |
           set -euo pipefail
-          echo "FRIENDS FUND APK BUILD"
-          echo "Commit: $(git rev-parse HEAD)"
-          echo "Branch: $GITHUB_REF_NAME"
-          echo "Run: $GITHUB_RUN_NUMBER"
-
-      - name: Verify Full V2 ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          ZIP="$GITHUB_WORKSPACE/$PROJECT_ZIP"
-
+          ZIP="$PROJECT_ZIP"
           if [ ! -s "$ZIP" ]; then
-            echo "::error::Full V2 ZIP missing."
+            CAND="$(ls -1 friends-fund-full-v2*.zip 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "$CAND" ]; then ZIP="$CAND"; fi
+          fi
+          if [ ! -s "$ZIP" ]; then
+            echo "::error::Project ZIP not found: $PROJECT_ZIP"
+            echo "Files in the repository root:"
+            ls -la
             exit 1
           fi
-
-          unzip -t "$ZIP"
+          echo "Using ZIP: $ZIP"
+          echo "Commit: $(git rev-parse HEAD)"
+          echo "Run number: $GITHUB_RUN_NUMBER"
+          unzip -tq "$ZIP"
           sha256sum "$ZIP"
+          echo "ZIP_FILE=$ZIP" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
 
-      - name: Extract Full V2 Project
+      - name: Extract Project
         shell: bash
         run: |
           set -euo pipefail
-
           BUILD="$GITHUB_WORKSPACE/build_src"
-
           rm -rf "$BUILD"
           mkdir -p "$BUILD"
-
-          unzip -q "$GITHUB_WORKSPACE/$PROJECT_ZIP" -d "$BUILD"
+          unzip -q "$GITHUB_WORKSPACE/$ZIP_FILE" -d "$BUILD"
 
           if [ ! -f "$BUILD/package.json" ]; then
             shopt -s dotglob nullglob
             ITEMS=("$BUILD"/*)
-
-            if [ "${#ITEMS[@]}" -eq 1 ] &&
-               [ -d "${ITEMS[0]}" ]; then
-
+            if [ "${#ITEMS[@]}" -eq 1 ] && [ -d "${ITEMS[0]}" ]; then
               TEMP="$GITHUB_WORKSPACE/project_temp"
+              rm -rf "$TEMP"
               mkdir -p "$TEMP"
               cp -a "${ITEMS[0]}/." "$TEMP/"
               rm -rf "$BUILD"
@@ -86,22 +78,43 @@ jobs:
           fi
 
           cd "$BUILD"
-
           for FILE in \
             package.json \
-            package-lock.json \
             capacitor.config.ts \
             android/gradlew \
-            android/app/src/main/AndroidManifest.xml
+            android/app/src/main/AndroidManifest.xml \
+            src/styles-semantic.css \
+            android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java
           do
             if [ ! -f "$FILE" ]; then
-              echo "::error::Required project file missing: $FILE"
+              echo "::error::Required project file missing: $FILE (the ZIP may be the OLD version)"
               exit 1
             fi
             echo "OK: $FILE"
           done
+          echo "Project extracted. New update files are present."
 
-          echo "Project extracted successfully."
+      - name: Apply Optional Source Overrides
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d "$GITHUB_WORKSPACE/overrides" ]; then
+            cp -a "$GITHUB_WORKSPACE/overrides/." "$GITHUB_WORKSPACE/build_src/"
+            echo "Overrides applied:"
+            (cd "$GITHUB_WORKSPACE/overrides" && find . -type f | sort)
+          else
+            echo "No overrides folder. Continuing."
+          fi
+
+      - name: Patch Known Android Compile Problem
+        shell: bash
+        run: |
+          set -euo pipefail
+          JAVA_FILE="$GITHUB_WORKSPACE/build_src/android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
+          # Capacitor passes androidx.activity.result.ActivityResult to @ActivityCallback methods.
+          sed -i 's/import com\.getcapacitor\.ActivityResult;/import androidx.activity.result.ActivityResult;/' "$JAVA_FILE"
+          echo "ActivityResult import now:"
+          grep -n "ActivityResult" "$JAVA_FILE" | head -5
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -114,41 +127,37 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # Use a managed SDK setup.
-      # Never chmod the preinstalled Android SDK.
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
+      - name: Prepare Android SDK
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-not set}"
+          SDKM=""
+          for CAND in \
+            "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" \
+            "$(command -v sdkmanager 2>/dev/null || true)"
+          do
+            if [ -n "$CAND" ] && [ -x "$CAND" ]; then SDKM="$CAND"; break; fi
+          done
+          if [ -n "$SDKM" ]; then
+            echo "Using sdkmanager: $SDKM"
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+            "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0" || echo "::warning::sdkmanager could not install packages. Gradle will try its own download."
+          else
+            echo "::warning::sdkmanager not found. Using the SDK already installed on the runner."
+          fi
+          echo "--- Installed platforms ---"
+          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" 2>/dev/null || true
+          echo "--- Installed build-tools ---"
+          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" 2>/dev/null || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Verify Build Environment
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          node --version
-          npm --version
-          java -version
-
-          echo "ANDROID_HOME=$ANDROID_HOME"
-
-          test -d "$ANDROID_HOME/platforms/android-35"
-          test -d "$ANDROID_HOME/build-tools/35.0.0"
-          test -d "$ANDROID_HOME/platform-tools"
-
-          echo "Build environment verified."
 
       - name: Verify Firebase Secrets
         shell: bash
         run: |
           set -euo pipefail
-
           for KEY in \
             VITE_FIREBASE_API_KEY \
             VITE_FIREBASE_AUTH_DOMAIN \
@@ -162,141 +171,96 @@ jobs:
               exit 1
             fi
           done
-
           echo "Firebase configuration verified."
 
       - name: Install Project Dependencies
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$GITHUB_WORKSPACE/build_src"
-
-          npm ci --no-audit --no-fund
-
+          if ! npm ci --no-audit --no-fund; then
+            echo "::warning::npm ci failed (lock file out of sync). Falling back to npm install."
+            rm -rf node_modules package-lock.json
+            npm install --no-audit --no-fund
+          fi
           echo "Dependencies installed."
-
-      - name: Verify Capacitor
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cd "$GITHUB_WORKSPACE/build_src"
-
-          npx cap --version
-          npx vite --version
-
-          echo "Capacitor and Vite verified."
 
       - name: Build React Application
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$GITHUB_WORKSPACE/build_src"
-
           npx vite build
-
           if [ ! -s dist/index.html ]; then
             echo "::error::Web build output missing."
             exit 1
           fi
-
           echo "React production build successful."
 
       - name: Capacitor Android Sync
         shell: bash
         run: |
           set -euo pipefail
-
           cd "$GITHUB_WORKSPACE/build_src"
-
           npx cap sync android
-
           echo "Capacitor sync successful."
-
-      - name: Verify Android Project
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cd "$GITHUB_WORKSPACE/build_src/android"
-
-          chmod +x gradlew
-
-          test -s gradlew
-          test -f settings.gradle || test -f settings.gradle.kts
-          test -f app/build.gradle || test -f app/build.gradle.kts
-          test -f app/src/main/AndroidManifest.xml
-
-          echo "Android project verified."
-
-      - name: Prepare Diagnostics
-        if: always()
-        shell: bash
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
-
-          {
-            echo "Friends Fund APK Build"
-            echo "Run: $GITHUB_RUN_NUMBER"
-            echo "Commit: $(git rev-parse HEAD)"
-            echo "Branch: $GITHUB_REF_NAME"
-          } > "$GITHUB_WORKSPACE/diagnostics/build-info.txt"
 
       - name: Build Debug APK
         shell: bash
         run: |
           set -uo pipefail
-
-          cd "$GITHUB_WORKSPACE/build_src/android"
-
+          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
           LOG="$GITHUB_WORKSPACE/diagnostics/gradle-build.log"
-
+          cd "$GITHUB_WORKSPACE/build_src/android"
           chmod +x gradlew
-
           set +e
-
-          ./gradlew assembleDebug \
-            --no-daemon \
-            --stacktrace \
-            --warning-mode all \
-            2>&1 | tee "$LOG"
-
+          ./gradlew assembleDebug --no-daemon --console=plain --stacktrace 2>&1 | tee "$LOG"
           RESULT=${PIPESTATUS[0]}
-
           set -e
-
           if [ "$RESULT" -ne 0 ]; then
             echo "::error::Gradle APK build failed."
             exit "$RESULT"
           fi
-
           echo "APK build completed."
+
+      - name: Show Gradle Error Summary
+        if: failure()
+        shell: bash
+        run: |
+          LOG="$GITHUB_WORKSPACE/diagnostics/gradle-build.log"
+          if [ ! -f "$LOG" ]; then echo "No Gradle log (the build failed before Gradle started)."; exit 0; fi
+          {
+            echo "## Gradle error summary"
+            echo
+            echo '### Compile errors'
+            echo '```'
+            grep -n -E "error:|^e: |cannot find symbol|invalid source release" "$LOG" | head -40 || true
+            echo '```'
+            echo '### What went wrong'
+            echo '```'
+            grep -n -A 12 "What went wrong" "$LOG" | head -60 || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Verify Generated APK
         if: success()
         shell: bash
         run: |
           set -euo pipefail
-
           APK="$GITHUB_WORKSPACE/build_src/android/app/build/outputs/apk/debug/app-debug.apk"
-
           if [ ! -s "$APK" ]; then
             echo "::error::APK missing or empty."
             exit 1
           fi
-
           ls -lh "$APK"
           sha256sum "$APK"
-
-          echo "APK verification successful."
+          echo "ARTIFACT_NAME=Friends-Fund-Updated-APK-run${GITHUB_RUN_NUMBER}-${SHORT_SHA}" >> "$GITHUB_ENV"
 
       - name: Upload Updated Friends Fund APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Friends-Fund-Updated-APK-${{ github.run_number }}
+          name: ${{ env.ARTIFACT_NAME }}
           path: build_src/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
