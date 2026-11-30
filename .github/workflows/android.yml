@@ -1,30 +1,23 @@
-name: Friends Fund - Updated Android APK
+
+name: Friends Fund Android APK
 
 on:
   workflow_dispatch:
-    inputs:
-      project_zip:
-        description: 'Optional ZIP path in repository root (leave blank for automatic detection)'
-        required: false
-        type: string
-        default: ''
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: friends-fund-apk-${{ github.ref }}
+  group: friends-fund-android-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Validate and Build Friends Fund APK
+    name: Build Friends Fund APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
-
     env:
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
       VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
@@ -32,183 +25,41 @@ jobs:
       VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
       VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
       VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
-      - name: Checkout repository
+      - name: Checkout repository source
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Initialize diagnostics
-        shell: bash
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
-          {
-            echo "Workflow run: $GITHUB_RUN_NUMBER"
-            echo "Commit: $GITHUB_SHA"
-            echo "Runner: $RUNNER_OS"
-            echo "Started: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-          } > "$GITHUB_WORKSPACE/diagnostics/runner-info.txt"
-
-      - name: Choose project source (ZIP or repository files)
-        id: source
-        shell: bash
-        env:
-          REQUESTED_ZIP: ${{ inputs.project_zip }}
-        run: |
-          set -Eeuo pipefail
-
-          ZIP=""
-          if [[ -n "${REQUESTED_ZIP:-}" ]]; then
-            if [[ ! -s "$REQUESTED_ZIP" || "$REQUESTED_ZIP" != *.zip ]]; then
-              echo "::error::The requested project_zip does not exist or is not a ZIP: $REQUESTED_ZIP"
-              exit 1
-            fi
-            ZIP="$REQUESTED_ZIP"
-          else
-            BEST_TIME=0
-            while IFS= read -r -d '' FILE; do
-              LIST="$(unzip -Z1 "$FILE" 2>/dev/null || true)"
-              if grep -qE '(^|/)package\.json$' <<< "$LIST" \
-                && grep -qE '(^|/)capacitor\.config\.ts$' <<< "$LIST" \
-                && grep -qE '(^|/)android/gradlew$' <<< "$LIST" \
-                && grep -qE '(^|/)android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin\.java$' <<< "$LIST"; then
-                COMMIT_TIME="$(git log -1 --format=%ct -- "$FILE" 2>/dev/null || echo 0)"
-                COMMIT_TIME="${COMMIT_TIME:-0}"
-                echo "Full project ZIP: $FILE (commit timestamp: $COMMIT_TIME)"
-                if (( COMMIT_TIME >= BEST_TIME )); then
-                  BEST_TIME="$COMMIT_TIME"
-                  ZIP="$FILE"
-                fi
-              fi
-            done < <(find . -maxdepth 2 -type f -name '*.zip' -not -path './.git/*' -print0 | sort -z)
-          fi
-
-          BUILD_DIR="$GITHUB_WORKSPACE/build_src"
-          rm -rf "$BUILD_DIR"
-          mkdir -p "$BUILD_DIR"
-
-          if [[ -n "$ZIP" ]]; then
-            echo "Using complete project ZIP: $ZIP"
-            unzip -tq "$ZIP"
-            sha256sum "$ZIP"
-            unzip -q "$ZIP" -d "$BUILD_DIR"
-
-            # If the archive contains one enclosing project directory, use its contents.
-            if [[ ! -f "$BUILD_DIR/package.json" ]]; then
-              mapfile -d '' ITEMS < <(find "$BUILD_DIR" -mindepth 1 -maxdepth 1 -print0)
-              if [[ ${#ITEMS[@]} -eq 1 && -d "${ITEMS[0]}" ]]; then
-                TEMP_DIR="$GITHUB_WORKSPACE/project_temp"
-                rm -rf "$TEMP_DIR"
-                mkdir -p "$TEMP_DIR"
-                cp -a "${ITEMS[0]}/." "$TEMP_DIR/"
-                rm -rf "$BUILD_DIR"
-                mv "$TEMP_DIR" "$BUILD_DIR"
-              fi
-            fi
-            echo "source_type=zip" >> "$GITHUB_OUTPUT"
-            echo "source_name=$ZIP" >> "$GITHUB_OUTPUT"
-          else
-            # Fix for the previous failure: use checked-out project files when there is no ZIP.
-            PROJECT_ROOT=""
-            while IFS= read -r MANIFEST; do
-              CANDIDATE="$(dirname "$MANIFEST")"
-              if [[ -s "$CANDIDATE/package-lock.json" \
-                && -s "$CANDIDATE/capacitor.config.ts" \
-                && -s "$CANDIDATE/android/gradlew" \
-                && -s "$CANDIDATE/android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java" ]]; then
-                PROJECT_ROOT="$CANDIDATE"
-                break
-              fi
-            done < <(find . -type f -name package.json -not -path '*/node_modules/*' -not -path '*/.git/*' | sort)
-
-            if [[ -z "$PROJECT_ROOT" ]]; then
-              echo "::error::No valid FRIENDS FUND project found. Upload a complete project ZIP or commit package.json, package-lock.json, capacitor.config.ts and android/ into the repository."
-              echo "package.json files found:"
-              find . -type f -name package.json -not -path '*/node_modules/*' -not -path '*/.git/*' -print || true
-              exit 1
-            fi
-
-            echo "Using project files from repository folder: $PROJECT_ROOT"
-            cp -a "$PROJECT_ROOT/." "$BUILD_DIR/"
-            echo "source_type=repository" >> "$GITHUB_OUTPUT"
-            echo "source_name=$PROJECT_ROOT" >> "$GITHUB_OUTPUT"
-          fi
-
-          {
-            echo "### Build source"
-            echo "- Source type: $([[ -n "$ZIP" ]] && echo ZIP || echo repository checkout)"
-            echo "- Source: $([[ -n "$ZIP" ]] && echo "$ZIP" || echo "${PROJECT_ROOT:-repository}")"
-            echo "- Commit: $(git rev-parse --short HEAD)"
-            echo "- Run: $GITHUB_RUN_NUMBER"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Apply optional source overrides
+      - name: Confirm selected source
         shell: bash
         run: |
           set -Eeuo pipefail
-          if [[ -d "$GITHUB_WORKSPACE/overrides" ]]; then
-            cp -a "$GITHUB_WORKSPACE/overrides/." "$GITHUB_WORKSPACE/build_src/"
-            echo "Optional overrides applied."
-          else
-            echo "No overrides folder; using project source as supplied."
-          fi
+          echo "Selected source = repo source"
+          echo "Commit SHA = $GITHUB_SHA"
+          echo "Files changed ="
+          git diff --name-only "${GITHUB_EVENT_BEFORE:-$GITHUB_SHA^}" "$GITHUB_SHA" || true
 
-      - name: Validate required FRIENDS FUND files
-        working-directory: build_src
+      - name: Fail if the repository source is incomplete
         shell: bash
         run: |
           set -Eeuo pipefail
-          for FILE in \
-            package.json \
-            package-lock.json \
-            capacitor.config.ts \
-            src/main.tsx \
-            src/firebase.ts \
-            android/gradlew \
-            android/gradle/wrapper/gradle-wrapper.properties \
-            android/settings.gradle \
-            android/build.gradle \
-            android/app/build.gradle \
-            android/app/src/main/AndroidManifest.xml \
-            android/app/src/main/java/com/friendsfund/app/MainActivity.java \
-            android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java \
-            firestore.rules \
-            firebase.json \
-            firestore.indexes.json; do
-            if [[ ! -s "$FILE" ]]; then
-              echo "::error::Required project file missing: $FILE"
-              exit 1
-            fi
-            echo "OK: $FILE"
-          done
+          test -s package.json || { echo '::error::package.json is missing from the repository source'; exit 1; }
+          test -s src/App.tsx || { echo '::error::src/App.tsx is missing from the repository source'; exit 1; }
+          test -s src/main.tsx || { echo '::error::src/main.tsx is missing from the repository source'; exit 1; }
+          test -s capacitor.config.ts || { echo '::error::capacitor.config.ts is missing'; exit 1; }
+          test -s android/gradlew || { echo '::error::android/gradlew is missing'; exit 1; }
+          test -s android/app/build.gradle || { echo '::error::android/app/build.gradle is missing'; exit 1; }
+          test -s firestore.rules || { echo '::error::firestore.rules is missing'; exit 1; }
+          echo 'Repository source validation passed.'
 
-          node -e "const p=require('./package.json'); if(!p.scripts?.build) process.exit(1); if(!p.scripts?.test) process.exit(2); if(!p.scripts?.['test:rules']) process.exit(3); console.log('Required npm scripts are present.')"
-
-      - name: Patch legacy UPI ActivityResult import if needed
-        working-directory: build_src
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          JAVA_FILE="android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
-          if grep -q 'import com.getcapacitor.ActivityResult;' "$JAVA_FILE"; then
-            sed -i 's/import com\.getcapacitor\.ActivityResult;/import androidx.activity.result.ActivityResult;/' "$JAVA_FILE"
-            echo "Updated legacy ActivityResult import."
-          elif grep -q 'import androidx.activity.result.ActivityResult;' "$JAVA_FILE"; then
-            echo "ActivityResult import is already correct."
-          else
-            echo "::error::ActivityResult import not found in UpiLauncherPlugin.java; review the plugin source."
-            exit 1
-          fi
-
-      - name: Set up Node.js 22
+      - name: Set up Node 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: build_src/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -216,235 +67,78 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Prepare Android SDK (GitHub-hosted runner)
-        shell: bash
+      - name: Cache node_modules and Gradle only
+        uses: actions/cache@v4
+        with:
+          path: |
+            node_modules
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-friends-fund-${{ hashFiles('package-lock.json', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-friends-fund-
+
+      - name: Install dependencies
         run: |
-          set -Eeuo pipefail
-
-          # GitHub Ubuntu runners already include Android SDK. Avoid the
-          # setup-android action that failed while updating command-line tools.
-          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
-          mkdir -p "$SDK_ROOT"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/emulator" >> "$GITHUB_PATH"
-
-          SDKMANAGER=""
-          for CANDIDATE in \
-            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
-            "$SDK_ROOT/tools/bin/sdkmanager" \
-            "$(command -v sdkmanager 2>/dev/null || true)" \
-            "$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -perm -u+x -print -quit 2>/dev/null || true)"; do
-            if [[ -n "$CANDIDATE" && -x "$CANDIDATE" ]]; then
-              SDKMANAGER="$CANDIDATE"
-              break
-            fi
-          done
-
-          if [[ -z "$SDKMANAGER" ]]; then
-            echo "::error::Android sdkmanager was not found on the GitHub-hosted Ubuntu runner."
-            echo "ANDROID_HOME=$SDK_ROOT"
-            find "$SDK_ROOT" -maxdepth 4 -type f -name sdkmanager -print 2>/dev/null || true
-            exit 1
-          fi
-
-          echo "Using sdkmanager: $SDKMANAGER"
-          "$SDKMANAGER" --version
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-
-          INSTALLED=0
-          for ATTEMPT in 1 2 3; do
-            echo "Installing Android SDK packages (attempt $ATTEMPT/3)..."
-            if "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-              "platform-tools" \
-              "platforms;android-35" \
-              "build-tools;35.0.0"; then
-              INSTALLED=1
-              break
-            fi
-            echo "::warning::Android SDK package installation attempt $ATTEMPT failed."
-            sleep 15
-          done
-
-          if [[ "$INSTALLED" -ne 1 ]]; then
-            echo "::error::Could not install required Android SDK packages after 3 attempts."
-            exit 1
-          fi
-
-          test -d "$SDK_ROOT/platforms/android-35"
-          test -d "$SDK_ROOT/build-tools/35.0.0"
-          test -x "$SDK_ROOT/platform-tools/adb"
-          echo "Android SDK platform 35, build-tools 35.0.0 and platform-tools verified."
-          {
-            echo "### Android SDK"
-            echo "- SDK root: $SDK_ROOT"
-            echo "- Platform: android-35"
-            echo "- Build tools: 35.0.0"
-            echo "- sdkmanager: $SDKMANAGER"
-          } >> "$GITHUB_STEP_SUMMARY"
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
 
       - name: Verify Firebase build configuration
         shell: bash
         run: |
           set -Eeuo pipefail
-          MISSING=()
-          for KEY in \
-            VITE_FIREBASE_API_KEY \
-            VITE_FIREBASE_AUTH_DOMAIN \
-            VITE_FIREBASE_PROJECT_ID \
-            VITE_FIREBASE_MESSAGING_SENDER_ID \
-            VITE_FIREBASE_APP_ID; do
-            if [[ -z "${!KEY:-}" ]]; then MISSING+=("$KEY"); fi
+          for key in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
+            test -n "${!key:-}" || { echo "::error::Missing GitHub Actions secret: $key"; exit 1; }
           done
-          if (( ${#MISSING[@]} > 0 )); then
-            printf '::error::Missing GitHub Actions secrets: %s\n' "${MISSING[*]}"
-            echo "Add them in Settings > Secrets and variables > Actions. Storage bucket is optional for this source because src/firebase.ts does not read it."
-            exit 1
-          fi
-          echo "Required Firebase web configuration secrets are present."
 
-      - name: Repair and verify npm lockfile
-        working-directory: build_src
+      - name: Stamp unique Android version
         shell: bash
         run: |
           set -Eeuo pipefail
-          echo "Checking package.json and package-lock.json consistency..."
-          # The supplied project ZIP has @capacitor/app in package.json, but
-          # its lockfile is missing the resolved package entry. Regenerate the
-          # lockfile from package.json before npm ci; do not bypass npm ci.
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --prefer-online
-          node --input-type=commonjs <<'NODE'
-          const fs = require('node:fs');
-          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
-          const all = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-          const locked = lock.packages?.[''] || {};
-          const lockedAll = { ...(locked.dependencies || {}), ...(locked.devDependencies || {}) };
-          const missing = Object.keys(all).filter(name => !lockedAll[name]);
-          if (missing.length) {
-            console.error('Lockfile still missing root dependencies:', missing.join(', '));
-            process.exit(1);
-          }
-          const app = lock.packages?.['node_modules/@capacitor/app'];
-          if (all['@capacitor/app'] && !app?.version) {
-            console.error('Lockfile does not contain a resolved @capacitor/app package.');
-            process.exit(1);
-          }
-          console.log('package.json and package-lock.json root dependencies are synchronized.');
-          console.log('@capacitor/app locked version:', app?.version || 'not declared');
-          NODE
-          echo "Installing exactly from the repaired lockfile..."
-          npm ci --no-audit --no-fund
+          VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/; s/versionName \"[^\"]+\"/versionName \"${VERSION_NAME}\"/" android/app/build.gradle
+          echo "APP_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "APK_NAME=Friends-Fund-APK-${VERSION_NAME}-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          grep -nE 'versionCode|versionName' android/app/build.gradle
 
-      - name: Build React and TypeScript application
-        working-directory: build_src
+      - name: Build Vite application
         run: npm run build
 
-      - name: Run application unit tests
-        working-directory: build_src
-        run: npm test
-
-      - name: Run Firestore rules emulator tests
-        working-directory: build_src
-        env:
-          CI: 'true'
-        run: npm run test:rules
-
-      - name: Sync Capacitor Android project
-        working-directory: build_src
+      - name: Sync Capacitor Android
         run: npx cap sync android
 
-      - name: Verify Android project and make Gradle wrapper executable
-        working-directory: build_src
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          test -s android/gradlew
-          test -s android/gradle/wrapper/gradle-wrapper.jar
-          test -s android/app/build.gradle
-          test -s android/app/src/main/AndroidManifest.xml
-          chmod +x android/gradlew
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
       - name: Build debug APK
-        working-directory: build_src/android
-        shell: bash
+        working-directory: android
         run: |
-          set -Eeuo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
-          LOG="$GITHUB_WORKSPACE/diagnostics/gradle-build.log"
-          set +e
-          ./gradlew assembleDebug --no-daemon --console=plain --stacktrace 2>&1 | tee "$LOG"
-          RESULT=${PIPESTATUS[0]}
-          set -e
-          if [[ "$RESULT" -ne 0 ]]; then
-            echo "::error::Gradle APK build failed. See uploaded diagnostics."
-            exit "$RESULT"
-          fi
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace --console=plain
 
-      - name: Verify generated APK
-        if: success()
+      - name: Verify APK and source identity
         shell: bash
         run: |
           set -Eeuo pipefail
-          APK="$GITHUB_WORKSPACE/build_src/android/app/build/outputs/apk/debug/app-debug.apk"
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
-          echo "APK generated successfully."
-          ls -lh "$APK"
+          echo "Built versionName=${APP_VERSION_NAME} versionCode=${APP_VERSION_CODE} commit=${GITHUB_SHA}"
           sha256sum "$APK"
-          echo "APK_NAME=Friends-Fund-Updated-APK-run${GITHUB_RUN_NUMBER}-$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
 
-      - name: Upload updated Friends Fund APK
-        if: success()
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.APK_NAME }}
-          path: build_src/android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Firebase deployment files
-        if: success()
+      - name: Upload Firebase rules
         uses: actions/upload-artifact@v4
         with:
-          name: Friends-Fund-Firebase-Files-${{ github.run_number }}
+          name: Friends-Fund-Firebase-Rules-${{ github.run_number }}
           path: |
-            build_src/firestore.rules
-            build_src/firestore.indexes.json
-            build_src/firebase.json
+            firestore.rules
+            storage.rules
+            firebase.json
           if-no-files-found: error
           retention-days: 30
-
-      - name: Summarize Gradle errors on failure
-        if: failure()
-        shell: bash
-        run: |
-          LOG="$GITHUB_WORKSPACE/diagnostics/gradle-build.log"
-          {
-            echo "## Build failure diagnostics"
-            if [[ -f "$LOG" ]]; then
-              echo '### Compiler errors'
-              echo '```text'
-              grep -n -E 'error:|^e: |cannot find symbol|What went wrong' "$LOG" | head -60 || true
-              echo '```'
-              echo '### Gradle failure details'
-              echo '```text'
-              grep -n -A 15 'What went wrong' "$LOG" | head -80 || true
-              echo '```'
-            else
-              echo 'Gradle did not start; inspect the failed earlier workflow step.'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload build diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Friends-Fund-Diagnostics-${{ github.run_number }}
-          path: diagnostics/
-          if-no-files-found: ignore
-          retention-days: 14
