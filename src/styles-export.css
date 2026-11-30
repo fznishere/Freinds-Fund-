@@ -1,0 +1,12 @@
+.ledger-export { margin: 0 0 14px; }
+.ledger-export .panel-heading h2 { display: flex; align-items: center; gap: 8px; }
+.ledger-export .panel-heading h2 svg { color: var(--gold); }
+.ledger-export__quick { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0 14px; }
+.ledger-export__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.ledger-export__fields label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 11px; }
+.ledger-export__fields .button { width: 100%; }
+.ledger-export__empty { margin-top: 12px; }
+@media (max-width: 540px) {
+  .ledger-export__fields { grid-template-columns: 1fr; }
+  .ledger-export__quick .button { flex: 1 1 auto; }
+}

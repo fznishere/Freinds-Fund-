@@ -1,0 +1,239 @@
+/* FRIENDS FUND — Neon Blue/Purple 2026 refresh */
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --ff-bg: #030817;
+  --ff-bg-secondary: #07152a;
+  --ff-card: #081a35;
+  --ff-primary: #087bff;
+  --ff-cyan: #18d9ff;
+  --ff-purple: #762cff;
+  --ff-violet: #bd70ff;
+  --ff-text: #f5f8ff;
+  --ff-muted: #a9bad4;
+  --ff-border: rgba(91, 153, 255, .34);
+  font-family: 'Manrope', 'Inter', system-ui, sans-serif;
+}
+
+html, body, #root, button, input, textarea, select {
+  font-family: 'Manrope', 'Inter', system-ui, sans-serif;
+}
+
+/* Avoid accidental long-press selection in the installed/web app.
+   Editable controls and explicit copyable values remain selectable. */
+html, body, #root, #root * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+input, textarea, [contenteditable="true"], .selectable-text, code, pre {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default;
+}
+button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
+
+body {
+  background:
+    radial-gradient(ellipse 70% 34% at 50% -8%, rgba(0, 112, 255, .23), transparent 72%),
+    radial-gradient(ellipse 48% 35% at 100% 65%, rgba(120, 42, 255, .10), transparent 75%),
+    #030817;
+}
+.topbar {
+  background: linear-gradient(105deg, rgba(4, 12, 31, .98), rgba(8, 17, 42, .96));
+  border-bottom: 1px solid rgba(43, 143, 255, .34);
+  box-shadow: 0 8px 28px rgba(0, 71, 180, .12);
+  backdrop-filter: blur(18px);
+}
+.topbar-brand { gap: 11px; }
+.topbar-brand__name {
+  font-size: clamp(19px, 4.8vw, 25px) !important;
+  font-weight: 800 !important;
+  letter-spacing: -.055em !important;
+  line-height: 1 !important;
+}
+.topbar-brand__name b {
+  color: #20d8ff !important;
+  text-shadow: 0 0 16px rgba(0, 194, 255, .48);
+}
+.brand-logo--compact {
+  width: 43px !important;
+  height: 43px !important;
+  flex-basis: 43px !important;
+  filter: drop-shadow(0 0 10px rgba(0, 164, 255, .35));
+}
+.page-heading h1 {
+  font-weight: 800;
+  letter-spacing: -.055em;
+  text-shadow: 0 0 22px rgba(0, 119, 255, .12);
+}
+.eyebrow { color: #91c8ff; letter-spacing: .16em; }
+
+.panel, .stat-card, .list-row, .setting-card, .dialog-card, .empty-state,
+.member-card, .loan-card, .semantic-card, .upi-home-card, .upi-claim-card,
+.weekly-reminder-panel, .autopay-unavailable-panel {
+  border-color: rgba(79, 151, 255, .34) !important;
+  background: linear-gradient(145deg, rgba(10, 30, 62, .97), rgba(6, 17, 39, .98)) !important;
+  box-shadow: 0 8px 26px rgba(0, 7, 28, .34), inset 0 1px 0 rgba(153, 204, 255, .07),
+    0 0 16px rgba(0, 109, 255, .08) !important;
+}
+.stat-card__value, .money { color: #b5eaff; }
+.stat-card__label { color: #a8c6ec; }
+.list-row { background: rgba(7, 21, 44, .88) !important; }
+.button--gold, .button--primary, .button--full.button--gold {
+  color: #fff !important;
+  border: 1px solid rgba(100, 214, 255, .62) !important;
+  background: linear-gradient(105deg, #692cff 0%, #147dff 54%, #09c9f3 100%) !important;
+  box-shadow: 0 7px 22px rgba(30, 105, 255, .30), 0 0 18px rgba(127, 64, 255, .18) !important;
+}
+.button--quiet, .link-button {
+  border-color: rgba(111, 167, 255, .28);
+}
+.button:hover, button:hover {
+  filter: brightness(1.08);
+}
+.bottom-nav {
+  background: rgba(4, 10, 25, .97) !important;
+  border-top: 1px solid rgba(72, 143, 255, .30) !important;
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, .22);
+  backdrop-filter: blur(18px);
+}
+.bottom-nav__item.is-active {
+  color: #54e6ff !important;
+  text-shadow: 0 0 12px rgba(34, 208, 255, .45);
+}
+.bottom-nav__item.is-active svg {
+  filter: drop-shadow(0 0 6px rgba(0, 198, 255, .6));
+}
+.side-nav { background: rgba(4, 11, 26, .92); border-color: rgba(72, 143, 255, .22); }
+.nav-link.is-active {
+  color: #63e6ff !important;
+  border-color: rgba(0, 197, 255, .35) !important;
+  background: linear-gradient(100deg, rgba(0, 109, 255, .18), rgba(111, 43, 255, .16)) !important;
+}
+input, textarea, select {
+  background: #07162d !important;
+  border-color: rgba(105, 158, 231, .30) !important;
+  color: #f4f8ff !important;
+}
+input:focus, textarea:focus, select:focus {
+  border-color: #20cfff !important;
+  box-shadow: 0 0 0 3px rgba(0, 183, 255, .12) !important;
+}
+.alert-message--error {
+  color: #ffd6dc !important;
+  border-color: rgba(255, 93, 123, .45) !important;
+  background: rgba(77, 22, 39, .72) !important;
+}
+.app-footer { color: #8196b5; }
+@media (max-width: 780px) {
+  .topbar-brand__name { font-size: 21px !important; }
+  .brand-logo--compact { width: 40px !important; height: 40px !important; flex-basis: 40px !important; }
+  .panel, .stat-card { border-radius: 18px !important; }
+}
+
+/* FRIENDS FUND profile/header refinement */
+.topbar-brand--text-only {
+  min-width: 0;
+  gap: 0 !important;
+  padding-left: 2px;
+}
+.topbar-brand--text-only .topbar-brand__name {
+  font-size: clamp(25px, 6.2vw, 32px) !important;
+  font-weight: 850 !important;
+  letter-spacing: -.065em !important;
+}
+@media (max-width: 420px) {
+  .topbar-brand--text-only .topbar-brand__name {
+    font-size: clamp(23px, 6.3vw, 28px) !important;
+  }
+}
+.profile-theme-selector {
+  margin-top: 22px;
+}
+.profile-theme-selector .theme-selector {
+  padding: 13px 14px !important;
+  border-radius: 16px !important;
+  background: rgba(8, 20, 39, .72) !important;
+}
+.profile-theme-selector .theme-selector .panel-heading {
+  align-items: center;
+  margin-bottom: 10px;
+}
+.profile-theme-selector .theme-selector .panel-heading h2 {
+  font-size: 15px !important;
+  margin: 0;
+}
+.profile-theme-selector .theme-selector .panel-heading p {
+  font-size: 11px !important;
+  line-height: 1.4;
+  margin-top: 3px;
+}
+.profile-theme-selector .theme-selector__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.profile-theme-selector .theme-choice {
+  min-height: 48px !important;
+  padding: 7px 9px !important;
+  border-radius: 12px !important;
+}
+.profile-theme-selector .theme-choice__swatches {
+  width: 24px;
+  flex: 0 0 24px;
+}
+.profile-theme-selector .theme-choice__copy strong {
+  font-size: 11px !important;
+}
+.profile-theme-selector .theme-choice__copy small {
+  display: none;
+}
+.chat-conversation {
+  overflow: hidden;
+  border-radius: 22px !important;
+  border-color: rgba(91, 170, 255, .3) !important;
+  background: linear-gradient(160deg, rgba(12, 25, 48, .98), rgba(8, 15, 31, .98)) !important;
+}
+.chat-conversation__header {
+  padding: 13px 12px;
+  border-bottom: 1px solid rgba(135, 171, 220, .16);
+}
+.chat-messages {
+  background:
+    radial-gradient(circle at 80% 0%, rgba(40, 122, 255, .08), transparent 35%),
+    rgba(3, 10, 22, .5);
+}
+.chat-message {
+  max-width: min(88%, 430px);
+  border: 1px solid rgba(119, 157, 207, .18);
+  border-radius: 17px 17px 17px 5px;
+  background: rgba(20, 33, 54, .96);
+}
+.chat-message--own {
+  border-color: rgba(50, 175, 255, .32);
+  border-radius: 17px 17px 5px 17px;
+  background: linear-gradient(140deg, #0867c9, #087fdf);
+}
+.chat-composer {
+  border: 1px solid rgba(91, 170, 255, .22);
+  border-radius: 20px;
+  background: rgba(5, 15, 31, .98);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .22);
+}
+.chat-composer textarea {
+  min-height: 76px;
+}
+.chat-sending-state {
+  color: #8de9ff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-attachment-limit {
+  display: block;
+  margin: 0 2px 7px;
+  color: #8fa7c5;
+  font-size: 10px;
+  letter-spacing: .02em;
+}

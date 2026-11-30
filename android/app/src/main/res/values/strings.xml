@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FRIENDS FUND</string>
+    <string name="title_activity_main">FRIENDS FUND</string>
+    <string name="package_name">com.friendsfund.app</string>
+    <string name="custom_url_scheme">com.friendsfund.app</string>
+</resources>

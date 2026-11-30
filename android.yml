@@ -1,0 +1,142 @@
+name: Friends Fund Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: friends-fund-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Friends Fund APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+      VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+      VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+      VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+      VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+
+    steps:
+      - name: Checkout repository source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Confirm selected source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "Selected source = repo source"
+          echo "Commit SHA = $GITHUB_SHA"
+          echo "Files changed ="
+          git diff --name-only "${GITHUB_EVENT_BEFORE:-$GITHUB_SHA^}" "$GITHUB_SHA" || true
+
+      - name: Fail if the repository source is incomplete
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -s package.json || { echo '::error::package.json is missing from the repository source'; exit 1; }
+          test -s src/main.tsx || { echo '::error::src/main.tsx is missing from the repository source'; exit 1; }
+          test -s capacitor.config.ts || { echo '::error::capacitor.config.ts is missing'; exit 1; }
+          test -s android/gradlew || { echo '::error::android/gradlew is missing'; exit 1; }
+          test -s android/app/build.gradle || { echo '::error::android/app/build.gradle is missing'; exit 1; }
+          test -s firestore.rules || { echo '::error::firestore.rules is missing'; exit 1; }
+          echo 'Repository source validation passed.'
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache node_modules and Gradle only
+        uses: actions/cache@v4
+        with:
+          path: |
+            node_modules
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-friends-fund-${{ hashFiles('package-lock.json', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-friends-fund-
+
+      - name: Install dependencies
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+
+      - name: Verify Firebase build configuration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for key in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
+            test -n "${!key:-}" || { echo "::error::Missing GitHub Actions secret: $key"; exit 1; }
+          done
+
+      - name: Stamp unique Android version
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/; s/versionName \"[^\"]+\"/versionName \"${VERSION_NAME}\"/" android/app/build.gradle
+          echo "APP_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "APK_NAME=Friends-Fund-APK-${VERSION_NAME}-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          grep -nE 'versionCode|versionName' android/app/build.gradle
+
+      - name: Build Vite application
+        run: npm run build
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace --console=plain
+
+      - name: Verify APK and source identity
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          echo "Built versionName=${APP_VERSION_NAME} versionCode=${APP_VERSION_CODE} commit=${GITHUB_SHA}"
+          sha256sum "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Firebase rules
+        uses: actions/upload-artifact@v4
+        with:
+          name: Friends-Fund-Firebase-Rules-${{ github.run_number }}
+          path: |
+            firestore.rules
+            storage.rules
+            firebase.json
+          if-no-files-found: error
+          retention-days: 30

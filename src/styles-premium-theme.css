@@ -1,0 +1,85 @@
+:root {
+  --ff-bg: #030B18; --ff-bg-secondary: #071426; --ff-card: #0B1B32;
+  --ff-primary: #087BFF; --ff-cyan: #00D9FF; --ff-purple: #7928FF;
+  --ff-violet: #A855F7; --ff-success: #00D68F; --ff-warning: #FFBE3D;
+  --ff-danger: #FF4D70; --ff-text: #F5F8FF; --ff-muted: #A8B8CE;
+  color-scheme: dark;
+}
+html, body, #root { min-height: 100%; background: var(--ff-bg); color: var(--ff-text); }
+body { background: radial-gradient(ellipse at 12% 0%, rgba(8,123,255,.13), transparent 38%), var(--ff-bg); color: var(--ff-text); }
+.panel, .auth-card, .card, .settings-card, .chat-conversation, .upi-app-sheet, .member-card, .loan-card {
+  background: linear-gradient(145deg, rgba(11,27,50,.96), rgba(7,20,38,.96));
+  border: 1px solid rgba(0,217,255,.17); border-radius: 18px;
+  box-shadow: 0 10px 34px rgba(0,0,0,.22), 0 0 18px rgba(8,123,255,.06);
+}
+.button--gold, .button--primary { background: linear-gradient(105deg, #087BFF, #00BFEF); color: #fff; border: 1px solid rgba(0,217,255,.45); box-shadow: 0 5px 18px rgba(0,123,255,.22); }
+.button--quiet { border-color: rgba(168,184,206,.22); color: var(--ff-text); }
+input, textarea, select { background: #071426 !important; color: var(--ff-text) !important; border-color: rgba(168,184,206,.24) !important; }
+input::placeholder, textarea::placeholder, .muted, .small { color: var(--ff-muted); }
+.chat-message--own { background: linear-gradient(125deg, #087BFF, #007DCE); color: white; border-radius: 18px 18px 5px 18px; }
+.chat-message:not(.chat-message--own) { background: #10233C; border: 1px solid rgba(0,217,255,.12); border-radius: 18px 18px 18px 5px; }
+.chat-conversation { min-height: min(76vh, 850px); }
+.chat-composer { background: #071426; border: 1px solid rgba(0,217,255,.2); border-radius: 24px; }
+.chat-sending-state { color: var(--ff-cyan); font-size: .82rem; }
+.ff-exit-backdrop { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.72); }
+.ff-exit-dialog { width: min(100%, 360px); padding: 24px; border: 1px solid rgba(0,217,255,.35); border-radius: 20px; background: #0B1B32; color: var(--ff-text); box-shadow: 0 0 32px rgba(0,123,255,.18); }
+.ff-exit-dialog p { color: var(--ff-muted); }
+.ff-exit-dialog > div { display:flex; justify-content:flex-end; gap:10px; margin-top:22px; }
+@media (max-width: 430px) { .page-container { padding-left: 12px; padding-right: 12px; } .panel { border-radius: 16px; } }
+
+/* Unified premium treatment for forms, overlays, dropdowns and empty states. */
+:root {
+  --ff-radius-sm: 10px;
+  --ff-radius-md: 14px;
+  --ff-radius-lg: 18px;
+  --ff-border: rgba(168,184,206,.18);
+  --ff-surface: #0B1B32;
+  --ff-surface-raised: #10233C;
+}
+button, input, textarea, select { font: inherit; }
+button, [role="button"], .button, .link-button {
+  transition: background .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible,
+a:focus-visible, [role="button"]:focus-visible {
+  outline: 2px solid var(--ff-cyan); outline-offset: 2px;
+}
+.panel, .card, .semantic-card, .dialog-card, .auth-card, .settings-card,
+.setting-card, .help-form-card, .help-detail-card, .help-topic-card,
+.upi-claim-card, .upi-home-card, .upi-payee-card, .upi-target-card,
+.upi-review-panel, .upi-settings-card, .weekly-reminder-panel,
+.weekly-self-card, .my-payments-panel, .autopay-unavailable-panel,
+.new-member-card, .stat-card, .member-card, .loan-card, .chat-file-card {
+  color: var(--ff-text);
+  background: linear-gradient(145deg, rgba(11,27,50,.98), rgba(7,20,38,.98));
+  border: 1px solid var(--ff-border);
+  border-radius: var(--ff-radius-lg);
+  box-shadow: 0 10px 30px rgba(0,0,0,.18);
+}
+.dialog-backdrop, .upi-sheet-backdrop, .photo-sheet-backdrop, .rating-sheet-backdrop {
+  background: rgba(1,7,17,.78); backdrop-filter: blur(10px);
+}
+.dialog-card, .upi-app-sheet, .photo-sheet, .rating-sheet, .help-viewer__card {
+  color: var(--ff-text); background: var(--ff-surface);
+  border: 1px solid rgba(0,217,255,.22); border-radius: 20px;
+  box-shadow: 0 24px 70px rgba(0,0,0,.45);
+}
+.dialog-actions, .photo-sheet__actions { gap: 10px; }
+.field, .form-field, .setting-card__input, .search-field, .witness-picker, .week-picker {
+  color: var(--ff-text);
+}
+input, textarea, select, .field input, .field textarea, .field select,
+.form-field input, .form-field textarea, .form-field select {
+  border-radius: var(--ff-radius-sm); background: var(--ff-bg-secondary) !important;
+  border: 1px solid var(--ff-border) !important; color: var(--ff-text) !important;
+}
+select option { background: var(--ff-bg-secondary); color: var(--ff-text); }
+button:disabled, .button:disabled { opacity: .48; cursor: not-allowed; transform: none; }
+.empty-state, .ledger-export__empty {
+  padding: 24px; border: 1px dashed rgba(0,217,255,.25); border-radius: var(--ff-radius-lg);
+  background: rgba(7,20,38,.72); color: var(--ff-muted); text-align: center;
+}
+.field-error, [role="alert"] { color: #FF8197; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
