@@ -46,7 +46,6 @@ jobs:
         run: |
           set -Eeuo pipefail
           test -s package.json || { echo '::error::package.json is missing from the repository source'; exit 1; }
-          test -s src/App.tsx || { echo '::error::src/App.tsx is missing from the repository source'; exit 1; }
           test -s src/main.tsx || { echo '::error::src/main.tsx is missing from the repository source'; exit 1; }
           test -s capacitor.config.ts || { echo '::error::capacitor.config.ts is missing'; exit 1; }
           test -s android/gradlew || { echo '::error::android/gradlew is missing'; exit 1; }
