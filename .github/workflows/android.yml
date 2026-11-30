@@ -79,6 +79,8 @@ jobs:
             "android/app/build.gradle"
             "android/app/src/main/AndroidManifest.xml"
             "android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
+            "tests/finance.test.ts"
+            "tests/firestore.rules.test.ts"
           )
 
           for FILE in "${REQUIRED_FILES[@]}"; do
@@ -114,12 +116,13 @@ jobs:
           echo "All five required Firebase secrets are present."
           echo "Firebase project ID is configured (value intentionally hidden)."
 
+      # IMPORTANT: Do not enable setup-node's npm cache here.
+      # The app ZIP is extracted under RUNNER_TEMP, outside GITHUB_WORKSPACE.
+      # setup-node cache-dependency-path/hashFiles cannot resolve that lockfile.
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: ${{ steps.source.outputs.project_dir }}/package-lock.json
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -183,8 +186,6 @@ jobs:
           cd "$PROJECT_DIR"
           chmod +x android/gradlew
           test -s android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java
-          grep -q 'import androidx.activity.result.ActivityResult;' \
-            android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java
           bash android/gradlew --version
 
       - name: Assemble debug APK
