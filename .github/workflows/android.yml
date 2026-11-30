@@ -6,7 +6,7 @@ on:
     branches:
       - main
     paths:
-      - "Friends-Fund-Updated-2026-11-30.zip"
+      - "Friends-Fund-Updated-Fixed-2026-11-30.zip"
       - ".github/workflows/android.yml"
       - "overrides/**"
 
@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 60
 
     env:
-      PROJECT_ZIP: Friends-Fund-Updated-2026-11-30.zip
+      PROJECT_ZIP: Friends-Fund-Updated-Fixed-2026-11-30.zip
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
       VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
       VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
@@ -36,23 +36,17 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Choose and Verify Updated Project ZIP
+      - name: Verify Updated Project ZIP
         shell: bash
         run: |
           set -euo pipefail
           ZIP="$PROJECT_ZIP"
-
           if [ ! -s "$ZIP" ]; then
-            echo "::error::Updated project ZIP not found: $PROJECT_ZIP"
-            echo "Upload $PROJECT_ZIP to the repository root, then rerun this workflow."
-            echo "Repository root contents:"
+            echo "::error::Updated project ZIP not found: $ZIP"
+            echo "Upload $ZIP to the repository root."
             ls -lah
             exit 1
           fi
-
-          echo "Using updated ZIP: $ZIP"
-          echo "Commit: $(git rev-parse HEAD)"
-          echo "Run number: $GITHUB_RUN_NUMBER"
           unzip -tq "$ZIP"
           sha256sum "$ZIP"
           echo "ZIP_FILE=$ZIP" >> "$GITHUB_ENV"
@@ -66,39 +60,22 @@ jobs:
           rm -rf "$BUILD"
           mkdir -p "$BUILD"
           unzip -q "$GITHUB_WORKSPACE/$ZIP_FILE" -d "$BUILD"
-
           if [ ! -f "$BUILD/package.json" ]; then
             shopt -s dotglob nullglob
             ITEMS=("$BUILD"/*)
             if [ "${#ITEMS[@]}" -eq 1 ] && [ -d "${ITEMS[0]}" ]; then
               TEMP="$GITHUB_WORKSPACE/project_temp"
-              rm -rf "$TEMP"
               mkdir -p "$TEMP"
               cp -a "${ITEMS[0]}/." "$TEMP/"
               rm -rf "$BUILD"
               mv "$TEMP" "$BUILD"
             fi
           fi
-
           cd "$BUILD"
-          for FILE in \
-            package.json \
-            package-lock.json \
-            capacitor.config.ts \
-            android/gradlew \
-            android/app/src/main/AndroidManifest.xml \
-            src/styles-semantic.css \
-            src/styles-professional.css \
-            android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java
-          do
-            if [ ! -s "$FILE" ]; then
-              echo "::error::Required updated project file missing: $FILE"
-              exit 1
-            fi
+          for FILE in package.json package-lock.json capacitor.config.ts android/gradlew android/app/src/main/AndroidManifest.xml src/styles-semantic.css src/styles-professional.css firestore.rules; do
+            test -s "$FILE" || { echo "::error::Required updated file missing: $FILE"; exit 1; }
             echo "OK: $FILE"
           done
-
-          echo "Updated project extracted successfully."
 
       - name: Apply Optional Source Overrides
         shell: bash
@@ -106,10 +83,9 @@ jobs:
           set -euo pipefail
           if [ -d "$GITHUB_WORKSPACE/overrides" ]; then
             cp -a "$GITHUB_WORKSPACE/overrides/." "$GITHUB_WORKSPACE/build_src/"
-            echo "Overrides applied:"
-            (cd "$GITHUB_WORKSPACE/overrides" && find . -type f | sort)
+            find "$GITHUB_WORKSPACE/overrides" -type f -print
           else
-            echo "No overrides folder. Continuing."
+            echo "No overrides folder."
           fi
 
       - name: Patch Capacitor ActivityResult Import
@@ -117,18 +93,10 @@ jobs:
         run: |
           set -euo pipefail
           JAVA_FILE="$GITHUB_WORKSPACE/build_src/android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
-
           if grep -q 'import com\.getcapacitor\.ActivityResult;' "$JAVA_FILE"; then
-            sed -i \
-              's/import com\.getcapacitor\.ActivityResult;/import androidx.activity.result.ActivityResult;/' \
-              "$JAVA_FILE"
+            sed -i 's/import com\.getcapacitor\.ActivityResult;/import androidx.activity.result.ActivityResult;/' "$JAVA_FILE"
           fi
-
-          grep -q 'import androidx\.activity\.result\.ActivityResult;' "$JAVA_FILE" || {
-            echo "::error::Expected AndroidX ActivityResult import was not found after patch."
-            exit 1
-          }
-          echo "Capacitor ActivityResult import verified."
+          grep -q 'import androidx\.activity\.result\.ActivityResult;' "$JAVA_FILE"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -149,20 +117,13 @@ jobs:
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-
           if [ -x "$SDKM" ]; then
             yes | "$SDKM" --licenses >/dev/null 2>&1 || true
-            "$SDKM" \
-              "platform-tools" \
-              "platforms;android-35" \
-              "build-tools;35.0.0"
+            "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           else
-            echo "::warning::sdkmanager not found at $SDKM; checking preinstalled SDK."
+            echo "::warning::sdkmanager not found; using preinstalled SDK packages."
           fi
-
-          echo "--- Android platforms ---"
           ls "$SDK_ROOT/platforms" 2>/dev/null || true
-          echo "--- Android build tools ---"
           ls "$SDK_ROOT/build-tools" 2>/dev/null || true
 
       - name: Setup Gradle
@@ -172,64 +133,39 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for KEY in \
-            VITE_FIREBASE_API_KEY \
-            VITE_FIREBASE_AUTH_DOMAIN \
-            VITE_FIREBASE_PROJECT_ID \
-            VITE_FIREBASE_STORAGE_BUCKET \
-            VITE_FIREBASE_MESSAGING_SENDER_ID \
-            VITE_FIREBASE_APP_ID
-          do
-            if [ -z "${!KEY:-}" ]; then
-              echo "::error::Missing GitHub Secret: $KEY"
-              exit 1
-            fi
+          for KEY in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_STORAGE_BUCKET VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
+            if [ -z "${!KEY:-}" ]; then echo "::error::Missing GitHub Secret: $KEY"; exit 1; fi
           done
-          echo "Firebase build configuration verified."
+          echo "Firebase configuration present."
 
-      - name: Install Project Dependencies
+      - name: Install Dependencies
         shell: bash
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build_src"
           npm ci --no-audit --no-fund
-          echo "Dependencies installed from package-lock.json."
 
-      - name: Auto Fix TS Errors
+      - name: Run Finance Tests
         shell: bash
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build_src"
-          echo "Applying TS auto-fixes..."
+          npm run test
 
-          # Fix 1: src/services/upiLauncher.ts - TS7031 uri implicit any
-          # Case: ({ uri }) -> ({ uri }: { uri: string })
-          if [ -f "src/services/upiLauncher.ts" ]; then
-            sed -i -E 's/\(\{\s*uri\s*\}\)/({ uri }: { uri: string })/g' src/services/upiLauncher.ts || true
-            # Case: function with destructured param without type, e.g. ( { uri } ) in other style
-            grep -n "uri" src/services/upiLauncher.ts | head -20 || true
-            echo "upiLauncher.ts patched"
-          fi
+      - name: Run Firestore Rules Emulator Tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/build_src"
+          npm run test:rules
 
-          # Fix 2: tests/firestore.rules.test.ts - TS6133 otherDb unused
-          if [ -f "tests/firestore.rules.test.ts" ]; then
-            sed -i 's/\botherDb\b/_otherDb/g' tests/firestore.rules.test.ts || true
-            echo "firestore.rules.test.ts patched"
-          fi
-
-          echo "TS auto-fix done"
-
-      - name: Build React Application
+      - name: Build React Application (TypeScript + Vite)
         shell: bash
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build_src"
           npm run build
-          if [ ! -s dist/index.html ]; then
-            echo "::error::Web build output missing."
-            exit 1
-          fi
-          echo "React/TypeScript production build successful."
+          test -s dist/index.html
 
       - name: Capacitor Android Sync
         shell: bash
@@ -237,7 +173,6 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build_src"
           npx cap sync android
-          echo "Capacitor Android sync successful."
 
       - name: Build Debug APK
         shell: bash
@@ -247,32 +182,20 @@ jobs:
           LOG="$GITHUB_WORKSPACE/diagnostics/gradle-build.log"
           cd "$GITHUB_WORKSPACE/build_src/android"
           chmod +x gradlew
-
           set +e
           ./gradlew assembleDebug --no-daemon --console=plain --stacktrace 2>&1 | tee "$LOG"
           RESULT=${PIPESTATUS[0]}
           set -e
-
-          if [ "$RESULT" -ne 0 ]; then
-            echo "::error::Gradle APK build failed."
-            exit "$RESULT"
-          fi
-          echo "APK build completed."
+          if [ "$RESULT" -ne 0 ]; then echo "::error::Gradle APK build failed."; exit "$RESULT"; fi
 
       - name: Show Build Error Summary
         if: failure()
         shell: bash
         run: |
           LOG="$GITHUB_WORKSPACE/diagnostics/gradle-build.log"
-          if [ ! -f "$LOG" ]; then
-            echo "No Gradle log was generated; failure occurred before Gradle build."
-            exit 0
-          fi
-
+          if [ ! -f "$LOG" ]; then echo "No Gradle log was generated."; exit 0; fi
           {
             echo "## Build error summary"
-            echo
-            echo "### Compile errors"
             echo '```'
             grep -n -E "error:|^e: |cannot find symbol|invalid source release" "$LOG" | head -50 || true
             echo '```'
@@ -288,19 +211,12 @@ jobs:
         run: |
           set -euo pipefail
           APK="$GITHUB_WORKSPACE/build_src/android/app/build/outputs/apk/debug/app-debug.apk"
-
-          if [ ! -s "$APK" ]; then
-            echo "::error::APK missing or empty."
-            exit 1
-          fi
-
+          test -s "$APK" || { echo "::error::APK missing or empty."; exit 1; }
           ls -lh "$APK"
           sha256sum "$APK"
           echo "ARTIFACT_NAME=Friends-Fund-Updated-APK-run${GITHUB_RUN_NUMBER}-${SHORT_SHA}" >> "$GITHUB_ENV"
-
           {
-            echo "## Friends Fund APK"
-            echo
+            echo "## Friends Fund APK build"
             echo "- Source ZIP: $ZIP_FILE"
             echo "- Commit: $(git rev-parse HEAD)"
             echo "- APK size: $(du -h "$APK" | cut -f1)"
