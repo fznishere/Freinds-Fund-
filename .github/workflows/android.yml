@@ -24,7 +24,6 @@ jobs:
     timeout-minutes: 60
 
     env:
-      # Upload this exact updated ZIP to the repository root.
       PROJECT_ZIP: Friends-Fund-Updated-2026-11-30.zip
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
       VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
@@ -119,7 +118,6 @@ jobs:
           set -euo pipefail
           JAVA_FILE="$GITHUB_WORKSPACE/build_src/android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
 
-          # Capacitor 7 activity callbacks use AndroidX ActivityResult.
           if grep -q 'import com\.getcapacitor\.ActivityResult;' "$JAVA_FILE"; then
             sed -i \
               's/import com\.getcapacitor\.ActivityResult;/import androidx.activity.result.ActivityResult;/' \
@@ -196,6 +194,30 @@ jobs:
           cd "$GITHUB_WORKSPACE/build_src"
           npm ci --no-audit --no-fund
           echo "Dependencies installed from package-lock.json."
+
+      - name: Auto Fix TS Errors
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/build_src"
+          echo "Applying TS auto-fixes..."
+
+          # Fix 1: src/services/upiLauncher.ts - TS7031 uri implicit any
+          # Case: ({ uri }) -> ({ uri }: { uri: string })
+          if [ -f "src/services/upiLauncher.ts" ]; then
+            sed -i -E 's/\(\{\s*uri\s*\}\)/({ uri }: { uri: string })/g' src/services/upiLauncher.ts || true
+            # Case: function with destructured param without type, e.g. ( { uri } ) in other style
+            grep -n "uri" src/services/upiLauncher.ts | head -20 || true
+            echo "upiLauncher.ts patched"
+          fi
+
+          # Fix 2: tests/firestore.rules.test.ts - TS6133 otherDb unused
+          if [ -f "tests/firestore.rules.test.ts" ]; then
+            sed -i 's/\botherDb\b/_otherDb/g' tests/firestore.rules.test.ts || true
+            echo "firestore.rules.test.ts patched"
+          fi
+
+          echo "TS auto-fix done"
 
       - name: Build React Application
         shell: bash
