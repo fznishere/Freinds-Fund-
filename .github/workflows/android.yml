@@ -49,13 +49,9 @@ jobs:
           test -n "$PACKAGE" || { echo "::error::package.json not found in ZIP."; exit 1; }
           PROJECT_DIR="$(dirname "$PACKAGE")"
           REQUIRED_FILES=(
-            "package.json"
-            "package-lock.json"
-            "capacitor.config.ts"
-            "android/gradlew"
-            "android/app/src/main/AndroidManifest.xml"
-            "src/styles-semantic.css"
-            "src/styles-professional.css"
+            "package.json" "package-lock.json" "capacitor.config.ts"
+            "android/gradlew" "android/app/src/main/AndroidManifest.xml"
+            "src/styles-semantic.css" "src/styles-professional.css"
             "android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
           )
           for FILE in "${REQUIRED_FILES[@]}"; do
@@ -68,6 +64,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: ${{ steps.source.outputs.project_dir }}/package-lock.json
 
       - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
@@ -75,14 +73,15 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Prepare Android SDK 35
+      - name: Setup Android SDK 35
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          echo "SDK ready"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -101,68 +100,36 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-          echo "Dependencies installed."
+          npm ci --no-audit --no-fund
 
-      - name: Auto-fix known TypeScript source issues
+      - name: Apply targeted TypeScript fixes (no code injection)
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          python3 - <<'PY'
+          python3 - <<'PYCODE'
           from pathlib import Path
           import re
 
-          # FIX 1: upiLauncher.ts
-          p = Path("src/services/upiLauncher.ts")
-          if p.exists():
-              s = p.read_text()
-              s = s.replace("launch: async ({ uri }) => {", "launch: async ({ uri }: { uri: string }) => {")
-              s = s.replace("({ uri })", "({ uri }: { uri: string })")
-              p.write_text(s)
-              print("Fixed upiLauncher.ts")
+          chat = Path("src/pages/ChatPages.tsx")
+          if chat.exists():
+              source = chat.read_text()
+              source = source.replace("setFile(null); setText(''); setProgress(100);", "setFile(null); setText('');")
+              chat.write_text(source)
 
-          # FIX 2: firestore.rules.test.ts
-          p = Path("tests/firestore.rules.test.ts")
-          if p.exists():
-              lines = p.read_text().splitlines()
-              for i, line in enumerate(lines):
-                  if "const otherDb =" in line:
-                      used = any("otherDb" in l for j, l in enumerate(lines) if j != i)
-                      if not used:
-                          lines[i] = line.replace("otherDb", "_otherDb")
-              p.write_text("\n".join(lines) + "\n")
-              print("Fixed firestore.rules.test.ts")
+          upi = Path("src/services/upiLauncher.ts")
+          if upi.exists():
+              source = upi.read_text()
+              source = re.sub(
+                  r"launch: async \\(\\{\\s*uri\\s*\\}\\)\\s*=>",
+                  "launch: async ({ uri }: { uri: string }) =>",
+                  source,
+              )
+              upi.write_text(source)
 
-          # FIX 3: setProgress - SAFE WAY, NO HOOK, NO IMPORT TOUCH
-          # Kisi bhi file me setProgress use ho raha hai aur defined nahi hai,
-          # to imports ke BAAD top par ek dummy function laga do.
-          # Isse import line kabhi nahi tutegi.
-          for p in list(Path("src").rglob("*.tsx")) + list(Path("src").rglob("*.ts")):
-              s = p.read_text()
-              if "setProgress" not in s:
-                  continue
-              if "setProgress =" in s or "const [progress" in s or "const [_progress" in s or "let setProgress" in s or "function setProgress" in s:
-                  continue
-              print(f"Fixing setProgress safely in {p}")
-              lines = s.splitlines()
-              # Last import wali line dhundo
-              last_import_idx = -1
-              for i, line in enumerate(lines):
-                  if line.strip().startswith("import "):
-                      last_import_idx = i
-              # Agar import multi-line hai to uska end dhundo ( ; tak )
-              # Simple: last import ke baad wali line se insert karo
-              dummy = "const setProgress = (..._args: any[]) => {};"
-              if last_import_idx >= 0:
-                  lines.insert(last_import_idx + 1, dummy)
-              else:
-                  lines.insert(0, dummy)
-              p.write_text("\n".join(lines) + "\n")
-              print(f"Fixed {p} with dummy setProgress")
-
-          print("All TS auto-fixes done")
-          PY
+          # otherDb is referenced by security assertions and must not be renamed.
+          print("Targeted fixes complete; no dummy hook/function injection was performed.")
+          PYCODE
 
       - name: Build web application
         shell: bash
@@ -170,7 +137,7 @@ jobs:
           set -euo pipefail
           cd "$PROJECT_DIR"
           npm run build
-          test -s dist/index.html || { echo "::error::Web build output missing."; exit 1; }
+          test -s dist/index.html
 
       - name: Run unit tests
         shell: bash
@@ -199,9 +166,7 @@ jobs:
           set -euo pipefail
           cd "$PROJECT_DIR"
           JAVA_FILE="android/app/src/main/java/com/friendsfund/app/UpiLauncherPlugin.java"
-          if grep -q 'import com\.getcapacitor\.ActivityResult;' "$JAVA_FILE"; then
-            sed -i 's/import com\.getcapacitor\.ActivityResult;/import androidx.activity.result.ActivityResult;/' "$JAVA_FILE"
-          fi
+          sed -i 's/import com\\.getcapacitor\\.ActivityResult;/import androidx.activity.result.ActivityResult;/' "$JAVA_FILE"
           grep -q 'import androidx.activity.result.ActivityResult;' "$JAVA_FILE"
 
       - name: Verify Android project
@@ -241,6 +206,10 @@ jobs:
             java -version 2>&1 || true
             node --version 2>&1 || true
             npm --version 2>&1 || true
+            if [ -n "${PROJECT_DIR:-}" ] && [ -d "$PROJECT_DIR/android" ]; then
+              cd "$PROJECT_DIR/android"
+              ./gradlew --version 2>&1 || true
+            fi
           } > "$RUNNER_TEMP/friends-fund-diagnostics/diagnostics.txt"
 
       - name: Upload failure diagnostics
