@@ -854,6 +854,23 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /ff_admin_notifications/{notificationId} {
+      allow get, list: if isAdmin();
+      allow create: if isActiveMember()
+        && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'claimId', 'isRead', 'createdAt'])
+        && request.resource.data.title == 'Payment Claim Review'
+        && request.resource.data.body is string && request.resource.data.body.size() > 0
+        && request.resource.data.body.size() <= 300
+        && request.resource.data.type == 'payment_claim_review'
+        && request.resource.data.claimId is string && validUtr(request.resource.data.claimId)
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
+        && request.resource.data.isRead is bool;
+      allow delete: if isAdmin();
+    }
+
     match /ff_auditLog/{auditId} {
       allow read: if isAdmin();
       allow create: if isAdmin()
