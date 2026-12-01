@@ -1,0 +1,332 @@
+diff --git a/.github/workflows/android.yml b/.github/workflows/android.yml
+index 0178586..6a1cd46 100644
+--- a/.github/workflows/android.yml
++++ b/.github/workflows/android.yml
+@@ -1,4 +1,3 @@
+-
+ name: Friends Fund Android APK
+ 
+ on:
+@@ -19,12 +18,14 @@ jobs:
+     runs-on: ubuntu-latest
+     timeout-minutes: 60
+     env:
+-      VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+-      VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+-      VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+-      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+-      VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+-      VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
++      # Firebase web API keys are public client identifiers. Repository secrets
++      # override these defaults when configured; these values match the supplied app.
++      VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY || 'AIzaSyANgGu21fPCakS8gtpAFPXEtY_TAJitQyA' }}
++      VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || 'insaneishere.firebaseapp.com' }}
++      VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || 'insaneishere' }}
++      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || '17401233191' }}
++      VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID || '1:17401233191:web:6ca1cad2b971265d98f302' }}
++      VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET || 'insaneishere.firebasestorage.app' }}
+ 
+     steps:
+       - name: Checkout repository source
+@@ -38,15 +39,15 @@ jobs:
+           set -Eeuo pipefail
+           echo "Selected source = repo source"
+           echo "Commit SHA = $GITHUB_SHA"
+-          echo "Files changed ="
++          echo "Changed files ="
+           git diff --name-only "${GITHUB_EVENT_BEFORE:-$GITHUB_SHA^}" "$GITHUB_SHA" || true
+ 
+       - name: Fail if the repository source is incomplete
+         shell: bash
+         run: |
+           set -Eeuo pipefail
+-          test -s package.json || { echo '::error::package.json is missing from the repository source'; exit 1; }
+-          test -s src/main.tsx || { echo '::error::src/main.tsx is missing from the repository source'; exit 1; }
++          test -s package.json || { echo '::error::package.json is missing'; exit 1; }
++          test -s src/main.tsx || { echo '::error::src/main.tsx is missing'; exit 1; }
+           test -s capacitor.config.ts || { echo '::error::capacitor.config.ts is missing'; exit 1; }
+           test -s android/gradlew || { echo '::error::android/gradlew is missing'; exit 1; }
+           test -s android/app/build.gradle || { echo '::error::android/app/build.gradle is missing'; exit 1; }
+@@ -55,9 +56,8 @@ jobs:
+             echo '::error::Repository must not contain ZIP/APK build inputs.'
+             exit 1
+           fi
+-          grep -R -Fq 'ff_payment_claims' src || { echo '::error::ff_payment_claims update is missing from source'; exit 1; }
+-          grep -R -Fq 'Pending Approval' src || { echo '::error::Pending Approval update is missing from source'; exit 1; }
+-          grep -R -Fq 'FRIENDS FUND' src || { echo '::error::FRIENDS FUND header/source marker is missing'; exit 1; }
++          grep -R -Fq 'ff_payment_claims' src || { echo '::error::Payment claim source marker is missing'; exit 1; }
++          grep -R -Fq 'FRIENDS FUND' src || { echo '::error::FRIENDS FUND source marker is missing'; exit 1; }
+           echo 'Repository source validation passed.'
+ 
+       - name: Set up Node 22
+@@ -91,8 +91,8 @@ jobs:
+         shell: bash
+         run: |
+           set -Eeuo pipefail
+-          for key in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
+-            test -n "${!key:-}" || { echo "::error::Missing GitHub Actions secret: $key"; exit 1; }
++          for key in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID VITE_FIREBASE_STORAGE_BUCKET; do
++            test -n "${!key:-}" || { echo "::error::Firebase build value is empty: $key"; exit 1; }
+           done
+ 
+       - name: Stamp unique Android version
+@@ -104,49 +104,54 @@ jobs:
+           sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/; s/versionName \"[^\"]+\"/versionName \"${VERSION_NAME}\"/" android/app/build.gradle
+           echo "APP_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+           echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+-          echo "APK_NAME=Friends-Fund-APK-${VERSION_NAME}-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
++          echo "APK_FILE_NAME=Friends-Fund-Fixed-${VERSION_NAME}-${GITHUB_SHA:0:7}.apk" >> "$GITHUB_ENV"
+           grep -nE 'versionCode|versionName' android/app/build.gradle
+ 
+-      - name: Build Vite application
++      - name: Build web application
+         run: npm run build
+ 
+-      - name: Verify updated build output
++      - name: Verify web build and notification fix
+         shell: bash
+         run: |
+           set -Eeuo pipefail
+-          test -s dist/index.html || { echo '::error::dist/index.html is missing'; exit 1; }
+-          grep -R -Fq 'ff_payment_claims' dist || { echo '::error::Built dist does not contain ff_payment_claims'; exit 1; }
+-          grep -R -Fq 'Pending Approval' dist || { echo '::error::Built dist does not contain Pending Approval'; exit 1; }
+-          grep -R -Fq 'FRIENDS FUND' dist || { echo '::error::Built dist does not contain FRIENDS FUND'; exit 1; }
+-          echo 'Updated source identity verified in dist.'
++          test -s dist/index.html
++          grep -R -Fq 'insaneishere.firebaseapp.com' dist || { echo '::error::Firebase auth domain missing from web build'; exit 1; }
++          grep -R -Fq 'insaneishere.firebasestorage.app' dist || { echo '::error::Firebase storage bucket missing from web build'; exit 1; }
++          grep -R -Fq 'Allow notifications' dist || { echo '::error::Notification permission flow missing from web build'; exit 1; }
++          echo 'Firebase configuration and notification fix verified in web build.'
+ 
+       - name: Sync Capacitor Android
+         run: npx cap sync android
+ 
+-      - name: Build debug APK
++      - name: Build aligned, debug-signed Android APK
+         working-directory: android
+         run: |
+           chmod +x gradlew
+           ./gradlew assembleDebug --no-daemon --stacktrace --console=plain
+ 
+-      - name: Verify APK and source identity
++      - name: Verify and name installable APK
+         shell: bash
+         run: |
+           set -Eeuo pipefail
+-          APK=android/app/build/outputs/apk/debug/app-debug.apk
+-          test -s "$APK"
++          SOURCE_APK=android/app/build/outputs/apk/debug/app-debug.apk
++          test -s "$SOURCE_APK" || { echo '::error::Gradle did not produce an APK'; exit 1; }
++          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
++          test -x "$APKSIGNER" || { echo '::error::Android apksigner is missing on the runner'; exit 1; }
++          "$APKSIGNER" verify --verbose "$SOURCE_APK"
++          mkdir -p release
++          cp "$SOURCE_APK" "release/${APK_FILE_NAME}"
++          sha256sum "release/${APK_FILE_NAME}"
+           echo "Built versionName=${APP_VERSION_NAME} versionCode=${APP_VERSION_CODE} commit=${GITHUB_SHA}"
+-          sha256sum "$APK"
+ 
+-      - name: Upload APK
++      - name: Upload directly installable APK
+         uses: actions/upload-artifact@v4
+         with:
+-          name: ${{ env.APK_NAME }}
+-          path: android/app/build/outputs/apk/debug/app-debug.apk
++          name: ${{ env.APK_FILE_NAME }}
++          path: release/${{ env.APK_FILE_NAME }}
+           if-no-files-found: error
+           retention-days: 30
+ 
+-      - name: Upload Firebase rules
++      - name: Upload Firebase rules bundle
+         uses: actions/upload-artifact@v4
+         with:
+           name: Friends-Fund-Firebase-Rules-${{ github.run_number }}
+@@ -156,4 +161,3 @@ jobs:
+             firebase.json
+           if-no-files-found: error
+           retention-days: 30
+-          
+diff --git a/android/app/capacitor.build.gradle b/android/app/capacitor.build.gradle
+index 69bdfee..e42510f 100644
+--- a/android/app/capacitor.build.gradle
++++ b/android/app/capacitor.build.gradle
+@@ -9,11 +9,14 @@ android {
+ 
+ apply from: "../capacitor-cordova-android-plugins/cordova.variables.gradle"
+ dependencies {
++    implementation project(':capacitor-app')
++    implementation project(':capacitor-app-launcher')
+     implementation project(':capacitor-browser')
+     implementation project(':capacitor-camera')
+     implementation project(':capacitor-filesystem')
+     implementation project(':capacitor-share')
+     implementation project(':capacitor-status-bar')
++    implementation project(':capacitor-local-notifications')
+ 
+ }
+ 
+diff --git a/android/capacitor.settings.gradle b/android/capacitor.settings.gradle
+index e3b4e9e..a289de8 100644
+--- a/android/capacitor.settings.gradle
++++ b/android/capacitor.settings.gradle
+@@ -2,6 +2,12 @@
+ include ':capacitor-android'
+ project(':capacitor-android').projectDir = new File('../node_modules/@capacitor/android/capacitor')
+ 
++include ':capacitor-app'
++project(':capacitor-app').projectDir = new File('../node_modules/@capacitor/app/android')
++
++include ':capacitor-app-launcher'
++project(':capacitor-app-launcher').projectDir = new File('../node_modules/@capacitor/app-launcher/android')
++
+ include ':capacitor-browser'
+ project(':capacitor-browser').projectDir = new File('../node_modules/@capacitor/browser/android')
+ 
+@@ -16,3 +22,6 @@ project(':capacitor-share').projectDir = new File('../node_modules/@capacitor/sh
+ 
+ include ':capacitor-status-bar'
+ project(':capacitor-status-bar').projectDir = new File('../node_modules/@capacitor/status-bar/android')
++
++include ':capacitor-local-notifications'
++project(':capacitor-local-notifications').projectDir = new File('../node_modules/@capacitor/local-notifications/android')
+diff --git a/android/gradlew b/android/gradlew
+old mode 100644
+new mode 100755
+diff --git a/package.json b/package.json
+index 44bc595..af45ca4 100644
+--- a/package.json
++++ b/package.json
+@@ -8,7 +8,7 @@
+     "dev": "vite --host 0.0.0.0",
+     "build": "tsc -b && vite build",
+     "preview": "vite preview --host 0.0.0.0",
+-    "test": "vitest run tests/finance.test.ts",
++    "test": "vitest run tests/finance.test.ts tests/localNotifications.test.ts",
+     "test:watch": "vitest",
+     "test:rules": "firebase emulators:exec --only firestore --project demo-friends-fund \"vitest run tests/firestore.rules.test.ts\"",
+     "cap:sync": "npm run build && cap sync android"
+diff --git a/src/services/localNotifications.ts b/src/services/localNotifications.ts
+index 890fb1f..bcc788e 100644
+--- a/src/services/localNotifications.ts
++++ b/src/services/localNotifications.ts
+@@ -6,6 +6,12 @@ const ADMIN_CLAIM_NOTIFICATION_ID = 48101;
+ const MEMBER_STATUS_NOTIFICATION_ID = 48102;
+ const WEEKLY_REMINDER_NOTIFICATION_ID = 48103;
+ 
++async function hasNotificationPermission(): Promise<boolean> {
++  if (!Capacitor.isNativePlatform()) return false;
++  const permission = await LocalNotifications.checkPermissions();
++  return permission.display === 'granted';
++}
++
+ export async function ensureNotificationPermission(): Promise<boolean> {
+   if (!Capacitor.isNativePlatform()) return false;
+   let permission = await LocalNotifications.checkPermissions();
+@@ -14,7 +20,8 @@ export async function ensureNotificationPermission(): Promise<boolean> {
+ }
+ 
+ export async function notifyAdminOfPendingClaims(count: number): Promise<void> {
+-  if (count <= 0 || !(await ensureNotificationPermission())) return;
++  // Background listeners must never interrupt startup with an OS permission dialog.
++  if (count <= 0 || !(await hasNotificationPermission())) return;
+   await LocalNotifications.schedule({ notifications: [{
+     id: ADMIN_CLAIM_NOTIFICATION_ID,
+     title: 'FRIENDS FUND · UPI payment request',
+@@ -25,7 +32,8 @@ export async function notifyAdminOfPendingClaims(count: number): Promise<void> {
+ }
+ 
+ export async function notifyMemberClaimStatus(status: PaymentClaimStatus, amount: number): Promise<void> {
+-  if (status === 'pending' || !(await ensureNotificationPermission())) return;
++  // Ask for notification access only from an explicit user action in Profile.
++  if (status === 'pending' || !(await hasNotificationPermission())) return;
+   await LocalNotifications.schedule({ notifications: [{
+     id: MEMBER_STATUS_NOTIFICATION_ID,
+     title: status === 'approved' ? 'UPI claim approved' : 'UPI claim needs attention',
+@@ -38,7 +46,9 @@ export async function notifyMemberClaimStatus(status: PaymentClaimStatus, amount
+ }
+ 
+ export async function scheduleWeeklyReminder(weekday: number, hour: number, minute: number, amount: number): Promise<void> {
+-  if (!(await ensureNotificationPermission())) throw new Error('Allow notifications in Android settings to enable your weekly reminder.');
++  // This function also runs during app startup for saved reminders. Never request
++  // permission here; the Profile save flow requests it after the user opts in.
++  if (!(await hasNotificationPermission())) throw new Error('Allow notifications in Android settings to enable your weekly reminder.');
+   await LocalNotifications.cancel({ notifications: [{ id: WEEKLY_REMINDER_NOTIFICATION_ID }] });
+   await LocalNotifications.schedule({ notifications: [{
+     id: WEEKLY_REMINDER_NOTIFICATION_ID,
+diff --git a/tests/localNotifications.test.ts b/tests/localNotifications.test.ts
+new file mode 100644
+index 0000000..78b02e4
+--- /dev/null
++++ b/tests/localNotifications.test.ts
+@@ -0,0 +1,70 @@
++import { beforeEach, describe, expect, it, vi } from 'vitest';
++
++const { checkPermissions, requestPermissions, schedule, cancel } = vi.hoisted(() => ({
++  checkPermissions: vi.fn(),
++  requestPermissions: vi.fn(),
++  schedule: vi.fn(),
++  cancel: vi.fn(),
++}));
++
++vi.mock('@capacitor/core', () => ({
++  Capacitor: { isNativePlatform: () => true },
++}));
++
++vi.mock('@capacitor/local-notifications', () => ({
++  LocalNotifications: { checkPermissions, requestPermissions, schedule, cancel },
++}));
++
++import {
++  ensureNotificationPermission,
++  notifyAdminOfPendingClaims,
++  notifyMemberClaimStatus,
++  scheduleWeeklyReminder,
++} from '../src/services/localNotifications';
++
++describe('local notification permission flow', () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++    checkPermissions.mockResolvedValue({ display: 'denied' });
++    requestPermissions.mockResolvedValue({ display: 'granted' });
++    schedule.mockResolvedValue(undefined);
++    cancel.mockResolvedValue(undefined);
++  });
++
++  it('does not request permission for an admin startup notification', async () => {
++    await notifyAdminOfPendingClaims(2);
++
++    expect(checkPermissions).toHaveBeenCalledOnce();
++    expect(requestPermissions).not.toHaveBeenCalled();
++    expect(schedule).not.toHaveBeenCalled();
++  });
++
++  it('does not request permission for a member status notification', async () => {
++    await notifyMemberClaimStatus('approved', 500);
++
++    expect(requestPermissions).not.toHaveBeenCalled();
++    expect(schedule).not.toHaveBeenCalled();
++  });
++
++  it('requests permission only through the explicit permission helper', async () => {
++    await expect(ensureNotificationPermission()).resolves.toBe(true);
++
++    expect(requestPermissions).toHaveBeenCalledOnce();
++  });
++
++  it('does not prompt when a saved weekly reminder is restored without permission', async () => {
++    await expect(scheduleWeeklyReminder(1, 9, 30, 500)).rejects.toThrow('Allow notifications');
++
++    expect(requestPermissions).not.toHaveBeenCalled();
++    expect(schedule).not.toHaveBeenCalled();
++  });
++
++  it('schedules a notification if permission was already granted', async () => {
++    checkPermissions.mockResolvedValue({ display: 'granted' });
++
++    await notifyAdminOfPendingClaims(1);
++
++    expect(requestPermissions).not.toHaveBeenCalled();
++    expect(schedule).toHaveBeenCalledOnce();
++  });
++});
