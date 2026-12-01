@@ -35,7 +35,7 @@ export const COLLECTIONS = {
   notifications: `${APP_CONFIG.collectionPrefix}notifications`,
   auditLog: `${APP_CONFIG.collectionPrefix}auditLog`,
   settings: `${APP_CONFIG.collectionPrefix}settings`,
-  paymentClaims: `${APP_CONFIG.collectionPrefix}paymentClaims`,
+  paymentClaims: 'ff_payment_claims',
   utrLocks: `${APP_CONFIG.collectionPrefix}utrLocks`,
   weeklyPledges: `${APP_CONFIG.collectionPrefix}weeklyPledges`,
   helpRequests: `${APP_CONFIG.collectionPrefix}helpRequests`,

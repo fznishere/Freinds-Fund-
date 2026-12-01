@@ -50,6 +50,13 @@ jobs:
           test -s android/gradlew || { echo '::error::android/gradlew is missing'; exit 1; }
           test -s android/app/build.gradle || { echo '::error::android/app/build.gradle is missing'; exit 1; }
           test -s firestore.rules || { echo '::error::firestore.rules is missing'; exit 1; }
+          if find . -path './.git' -prune -o -type f \( -name '*.zip' -o -name '*.apk' \) -print -quit | grep -q .; then
+            echo '::error::Repository must not contain ZIP/APK build inputs.'
+            exit 1
+          fi
+          grep -R -Fq 'ff_payment_claims' src || { echo '::error::ff_payment_claims update is missing from source'; exit 1; }
+          grep -R -Fq 'Pending Approval' src || { echo '::error::Pending Approval update is missing from source'; exit 1; }
+          grep -R -Fq 'FRIENDS FUND' src || { echo '::error::FRIENDS FUND header/source marker is missing'; exit 1; }
           echo 'Repository source validation passed.'
 
       - name: Set up Node 22
@@ -77,9 +84,7 @@ jobs:
             ${{ runner.os }}-friends-fund-
 
       - name: Install dependencies
-        run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm ci --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Verify Firebase build configuration
         shell: bash
@@ -103,6 +108,16 @@ jobs:
 
       - name: Build Vite application
         run: npm run build
+
+      - name: Verify updated build output
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -s dist/index.html || { echo '::error::dist/index.html is missing'; exit 1; }
+          grep -R -Fq 'ff_payment_claims' dist || { echo '::error::Built dist does not contain ff_payment_claims'; exit 1; }
+          grep -R -Fq 'Pending Approval' dist || { echo '::error::Built dist does not contain Pending Approval'; exit 1; }
+          grep -R -Fq 'FRIENDS FUND' dist || { echo '::error::Built dist does not contain FRIENDS FUND'; exit 1; }
+          echo 'Updated source identity verified in dist.'
 
       - name: Sync Capacitor Android
         run: npx cap sync android

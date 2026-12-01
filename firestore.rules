@@ -87,7 +87,7 @@ service cloud.firestore {
       return /databases/$(database)/documents/ff_settings/payment;
     }
     function paymentClaimPath(utr) {
-      return /databases/$(database)/documents/ff_paymentClaims/$(utr);
+      return /databases/$(database)/documents/ff_payment_claims/$(utr);
     }
     function utrLockPath(lockId) {
       return /databases/$(database)/documents/ff_utrLocks/$(lockId);
@@ -661,7 +661,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    match /ff_paymentClaims/{claimId} {
+    match /ff_payment_claims/{claimId} {
       allow get, list: if isAdmin()
         || (isActiveMember() && resource.data.memberUid == request.auth.uid);
       allow create: if request.resource.data.keys().hasOnly([
