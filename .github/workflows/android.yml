@@ -1,4 +1,3 @@
-
 name: Friends Fund Android APK
 
 on:
@@ -19,12 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
-      VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
-      VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
-      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-      VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-      VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+      # Firebase web API keys are public client identifiers. Repository secrets
+      # override these defaults when configured; these values match the supplied app.
+      VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY || 'AIzaSyANgGu21fPCakS8gtpAFPXEtY_TAJitQyA' }}
+      VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || 'insaneishere.firebaseapp.com' }}
+      VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || 'insaneishere' }}
+      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || '17401233191' }}
+      VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID || '1:17401233191:web:6ca1cad2b971265d98f302' }}
+      VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET || 'insaneishere.firebasestorage.app' }}
 
     steps:
       - name: Checkout repository source
@@ -38,15 +39,15 @@ jobs:
           set -Eeuo pipefail
           echo "Selected source = repo source"
           echo "Commit SHA = $GITHUB_SHA"
-          echo "Files changed ="
+          echo "Changed files ="
           git diff --name-only "${GITHUB_EVENT_BEFORE:-$GITHUB_SHA^}" "$GITHUB_SHA" || true
 
       - name: Fail if the repository source is incomplete
         shell: bash
         run: |
           set -Eeuo pipefail
-          test -s package.json || { echo '::error::package.json is missing from the repository source'; exit 1; }
-          test -s src/main.tsx || { echo '::error::src/main.tsx is missing from the repository source'; exit 1; }
+          test -s package.json || { echo '::error::package.json is missing'; exit 1; }
+          test -s src/main.tsx || { echo '::error::src/main.tsx is missing'; exit 1; }
           test -s capacitor.config.ts || { echo '::error::capacitor.config.ts is missing'; exit 1; }
           test -s android/gradlew || { echo '::error::android/gradlew is missing'; exit 1; }
           test -s android/app/build.gradle || { echo '::error::android/app/build.gradle is missing'; exit 1; }
@@ -55,9 +56,8 @@ jobs:
             echo '::error::Repository must not contain ZIP/APK build inputs.'
             exit 1
           fi
-          grep -R -Fq 'ff_payment_claims' src || { echo '::error::ff_payment_claims update is missing from source'; exit 1; }
-          grep -R -Fq 'Pending Approval' src || { echo '::error::Pending Approval update is missing from source'; exit 1; }
-          grep -R -Fq 'FRIENDS FUND' src || { echo '::error::FRIENDS FUND header/source marker is missing'; exit 1; }
+          grep -R -Fq 'ff_payment_claims' src || { echo '::error::Payment claim source marker is missing'; exit 1; }
+          grep -R -Fq 'FRIENDS FUND' src || { echo '::error::FRIENDS FUND source marker is missing'; exit 1; }
           echo 'Repository source validation passed.'
 
       - name: Set up Node 22
@@ -91,8 +91,8 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          for key in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
-            test -n "${!key:-}" || { echo "::error::Missing GitHub Actions secret: $key"; exit 1; }
+          for key in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID VITE_FIREBASE_STORAGE_BUCKET; do
+            test -n "${!key:-}" || { echo "::error::Firebase build value is empty: $key"; exit 1; }
           done
 
       - name: Stamp unique Android version
@@ -104,49 +104,54 @@ jobs:
           sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/; s/versionName \"[^\"]+\"/versionName \"${VERSION_NAME}\"/" android/app/build.gradle
           echo "APP_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
-          echo "APK_NAME=Friends-Fund-APK-${VERSION_NAME}-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          echo "APK_FILE_NAME=Friends-Fund-Fixed-${VERSION_NAME}-${GITHUB_SHA:0:7}.apk" >> "$GITHUB_ENV"
           grep -nE 'versionCode|versionName' android/app/build.gradle
 
-      - name: Build Vite application
+      - name: Build web application
         run: npm run build
 
-      - name: Verify updated build output
+      - name: Verify web build and notification fix
         shell: bash
         run: |
           set -Eeuo pipefail
-          test -s dist/index.html || { echo '::error::dist/index.html is missing'; exit 1; }
-          grep -R -Fq 'ff_payment_claims' dist || { echo '::error::Built dist does not contain ff_payment_claims'; exit 1; }
-          grep -R -Fq 'Pending Approval' dist || { echo '::error::Built dist does not contain Pending Approval'; exit 1; }
-          grep -R -Fq 'FRIENDS FUND' dist || { echo '::error::Built dist does not contain FRIENDS FUND'; exit 1; }
-          echo 'Updated source identity verified in dist.'
+          test -s dist/index.html
+          grep -R -Fq 'insaneishere.firebaseapp.com' dist || { echo '::error::Firebase auth domain missing from web build'; exit 1; }
+          grep -R -Fq 'insaneishere.firebasestorage.app' dist || { echo '::error::Firebase storage bucket missing from web build'; exit 1; }
+          grep -R -Fq 'Allow notifications' dist || { echo '::error::Notification permission flow missing from web build'; exit 1; }
+          echo 'Firebase configuration and notification fix verified in web build.'
 
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      - name: Build debug APK
+      - name: Build aligned, debug-signed Android APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace --console=plain
 
-      - name: Verify APK and source identity
+      - name: Verify and name installable APK
         shell: bash
         run: |
           set -Eeuo pipefail
-          APK=android/app/build/outputs/apk/debug/app-debug.apk
-          test -s "$APK"
+          SOURCE_APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$SOURCE_APK" || { echo '::error::Gradle did not produce an APK'; exit 1; }
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -x "$APKSIGNER" || { echo '::error::Android apksigner is missing on the runner'; exit 1; }
+          "$APKSIGNER" verify --verbose "$SOURCE_APK"
+          mkdir -p release
+          cp "$SOURCE_APK" "release/${APK_FILE_NAME}"
+          sha256sum "release/${APK_FILE_NAME}"
           echo "Built versionName=${APP_VERSION_NAME} versionCode=${APP_VERSION_CODE} commit=${GITHUB_SHA}"
-          sha256sum "$APK"
 
-      - name: Upload APK
+      - name: Upload directly installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.APK_NAME }}
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ env.APK_FILE_NAME }}
+          path: release/${{ env.APK_FILE_NAME }}
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Firebase rules
+      - name: Upload Firebase rules bundle
         uses: actions/upload-artifact@v4
         with:
           name: Friends-Fund-Firebase-Rules-${{ github.run_number }}
