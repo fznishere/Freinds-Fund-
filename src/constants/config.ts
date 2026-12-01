@@ -33,6 +33,7 @@ export const COLLECTIONS = {
   reversalLocks: `${APP_CONFIG.collectionPrefix}reversalLocks`,
   penalties: `${APP_CONFIG.collectionPrefix}penalties`,
   notifications: `${APP_CONFIG.collectionPrefix}notifications`,
+  adminNotifications: `${APP_CONFIG.collectionPrefix}admin_notifications`,
   auditLog: `${APP_CONFIG.collectionPrefix}auditLog`,
   settings: `${APP_CONFIG.collectionPrefix}settings`,
   paymentClaims: 'ff_payment_claims',

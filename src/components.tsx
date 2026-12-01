@@ -1,13 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, Outlet } from 'react-router-dom';
-import { CircleHelp, Home, Landmark, ListChecks, MessageCircle, Settings as SettingsIcon, Users, Wallet } from 'lucide-react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { CircleHelp, Home, Landmark, ListChecks, MessageCircle, Settings as SettingsIcon, Users } from 'lucide-react';
 import { APP_CONFIG } from './constants/config';
 import { useAuth } from './context';
 import { EXTERNAL_LINKS, openExternalLink } from './services/externalLinks';
 import logoImage from './assets/logo.png';
 import { ProfileAvatar } from './components/ProfilePhoto';
 import { subscribeChatThreads } from './services/chats';
-import { subscribePaymentClaims } from './services/paymentClaims';
 
 export function BrandLogo({ compact = false }: { compact?: boolean }) {
   return <div className={`brand-logo${compact ? ' brand-logo--compact' : ''}`}>
@@ -86,26 +85,22 @@ const navItems = [
 
 export function AppShell() {
   const { profile } = useAuth();
+  const location = useLocation();
+  const isChatRoute = location.pathname === '/chat' || location.pathname.startsWith('/chats');
   const [chatUnread, setChatUnread] = useState(0);
-  const [pendingPayments, setPendingPayments] = useState(0);
   useEffect(() => {
     if (profile?.role !== 'admin') { setChatUnread(0); return; }
     return subscribeChatThreads((rows) => setChatUnread(rows.reduce((total, row) => total + row.adminUnread, 0)), () => setChatUnread(0));
   }, [profile?.role]);
-  useEffect(() => {
-    if (profile?.role !== 'admin') { setPendingPayments(0); return; }
-    return subscribePaymentClaims('', true, (rows) => setPendingPayments(rows.filter((claim) => claim.status === 'pending').length), () => undefined, () => setPendingPayments(0));
-  }, [profile?.role]);
   const mobileItems = profile?.role === 'admin'
     ? [navItems[0], navItems[1], navItems[2], navItems[4], navItems[5]]
     : [navItems[0], navItems[2], navItems[3], navItems[4], { to: '/profile', label: 'Profile', Icon: Users }];
-  return <div className="app-frame">
+  return <div className={`app-frame${isChatRoute ? ' app-frame--chat' : ''}`}>
     <header className="topbar">
       <Link to="/dashboard" className="topbar-brand topbar-brand--text-only" aria-label="FRIENDS FUND home"><span className="topbar-brand__name">FRIENDS <b>FUND</b></span></Link>
       <div className="topbar-actions">
-        {profile?.role === 'admin' && <Link to="/upi-review" className="topbar-payment" aria-label={`Payment requests${pendingPayments ? `, ${pendingPayments} pending` : ''}`}><Wallet size={19} aria-hidden="true" />{pendingPayments > 0 && <span className="chat-unread-badge">{pendingPayments > 99 ? '99+' : pendingPayments}</span>}</Link>}
         <Link to={profile?.role === 'admin' ? '/chats' : '/chat'} className="topbar-chat" aria-label={profile?.role === 'admin' ? 'Open Chats' : 'Chat with Admin'}>
-          <MessageCircle size={19} aria-hidden="true" />
+          <MessageCircle size={24} aria-hidden="true" />
           {profile?.role === 'admin' && chatUnread > 0 && <span className="chat-unread-badge">{chatUnread}</span>}
         </Link>
         <Link to="/profile" className="topbar-profile" aria-label={`Open ${profile?.fullName ?? 'your'} profile`}>

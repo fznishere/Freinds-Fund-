@@ -9,7 +9,7 @@ export interface UpiLinkInput {
 }
 
 export function validateUtr(value: string): string | null {
-  return /^\d{12}$/.test(value) ? null : 'Enter the 12-digit UTR / UPI reference number.';
+  return /^\d{12}$/.test(value) ? null : 'Enter valid 12-digit UTR';
 }
 
 export function validateUpiId(value: string): string | null {

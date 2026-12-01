@@ -102,6 +102,7 @@ export async function createPaymentClaim(input: PaymentClaimInput): Promise<void
   const claimRef = doc(db, COLLECTIONS.paymentClaims, input.utr);
   const utrLockRef = doc(db, COLLECTIONS.utrLocks, input.utr);
   const targetLockRef = doc(db, COLLECTIONS.utrLocks, targetLockId);
+  const adminNotificationRef = doc(collection(db, COLLECTIONS.adminNotifications));
   const batch = writeBatch(db);
   batch.set(claimRef, {
     memberUid: input.member.uid,
@@ -130,6 +131,14 @@ export async function createPaymentClaim(input: PaymentClaimInput): Promise<void
   batch.set(targetLockRef, {
     kind: 'target', claimId: input.utr, memberUid: input.member.uid,
     purpose: input.purpose, targetKey, utr: input.utr, createdAt: serverTimestamp(),
+  });
+  batch.set(adminNotificationRef, {
+    title: 'Payment Claim Review',
+    body: `${input.member.fullName} ne Rs.50 ka claim bheja hai. UTR: ${input.utr}. Please verify karein.`,
+    type: 'payment_claim_review',
+    claimId: input.utr,
+    isRead: false,
+    createdAt: serverTimestamp(),
   });
   await batch.commit();
 }

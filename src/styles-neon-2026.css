@@ -237,3 +237,45 @@ input:focus, textarea:focus, select:focus {
   font-size: 10px;
   letter-spacing: .02em;
 }
+
+/* Final Friends Fund header/chat layout contract */
+.topbar {
+  min-height: calc(62px + env(safe-area-inset-top, 0px)) !important;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 20px 14px !important;
+}
+.topbar-brand--text-only .topbar-brand__name {
+  font-size: 31px !important;
+  font-weight: 800 !important;
+  letter-spacing: .5px !important;
+  line-height: 36px;
+  white-space: nowrap;
+}
+.topbar-brand--text-only .topbar-brand__name b {
+  color: #00a9ff !important;
+  background: linear-gradient(90deg, #00c6ff, #0072ff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.topbar-actions { gap: 14px !important; }
+.topbar-chat {
+  width: 48px !important;
+  height: 48px !important;
+  min-height: 48px !important;
+  padding: 0 !important;
+  border-radius: 14px !important;
+  border: 1px solid rgba(255,255,255,.15) !important;
+  background: rgba(255,255,255,.08) !important;
+}
+.topbar-profile { width: 50px !important; height: 50px !important; }
+.topbar-profile .profile-avatar { width: 50px !important; height: 50px !important; border: 2px solid rgba(255,255,255,.25) !important; }
+.app-frame--chat .topbar { display: none; }
+.app-frame--chat .app-layout { min-height: 100dvh; }
+.app-frame--chat .main-column { padding-top: max(12px, env(safe-area-inset-top, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px); }
+.app-frame--chat .bottom-nav { display: none !important; }
+.app-frame--chat .chat-conversation { height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px); min-height: 0; border-radius: 0 !important; }
+@media (max-width: 460px) {
+  .topbar { padding-inline: 20px !important; }
+  .topbar-brand--text-only .topbar-brand__name { font-size: clamp(24px, 8vw, 31px) !important; letter-spacing: .3px !important; }
+  .topbar-actions { gap: 14px !important; }
+}

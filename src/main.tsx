@@ -189,6 +189,7 @@ function AppContent() {
   const { settings } = useFundSettings();
   const [introComplete, setIntroComplete] = useState(false);
   const previousStatuses = useRef<Map<string, string>>(new Map());
+  const location = useLocation();
 
   useEffect(() => {
     if (!profile?.uid) { previousStatuses.current.clear(); return; }
@@ -229,7 +230,8 @@ function AppContent() {
 
   if (loading) return <BusyState />;
   if (!authUser && !introComplete) return <IntroScreens onComplete={() => setIntroComplete(true)} />;
-  return <><RouteTree /><HelpBubble /></>;
+  const isChatRoute = location.pathname === '/chat' || location.pathname.startsWith('/chats');
+  return <><RouteTree />{!isChatRoute && <HelpBubble />}</>;
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
