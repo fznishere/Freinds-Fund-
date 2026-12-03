@@ -367,6 +367,32 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /ff_settings/withdrawal {
+      allow get: if isActiveUser();
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['enabled', 'bankEnabled', 'upiEnabled', 'updatedAt', 'updatedBy'])
+        && request.resource.data.enabled is bool
+        && request.resource.data.bankEnabled is bool
+        && request.resource.data.upiEnabled is bool
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedBy == myEmail();
+      allow delete: if false;
+    }
+
+    match /ff_withdrawalBalances/{uid} {
+      allow get: if isAdmin() || (isActiveMember() && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['uid', 'assignedBalance', 'reservedBalance', 'paidTotal', 'eligible', 'updatedAt', 'updatedBy'])
+        && request.resource.data.uid == uid
+        && request.resource.data.assignedBalance is number && request.resource.data.assignedBalance >= request.resource.data.reservedBalance
+        && request.resource.data.reservedBalance is number && request.resource.data.reservedBalance >= 0
+        && request.resource.data.paidTotal is number && request.resource.data.paidTotal >= 0
+        && request.resource.data.eligible is bool;
+      allow delete: if false;
+    }
+
     match /ff_settings/bootstrap {
       allow get: if signedIn();
       allow list: if false;
@@ -647,6 +673,34 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /ff_withdrawals/{withdrawalId} {
+      allow get, list: if isAdmin() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+      allow create: if isActiveMember()
+        && request.resource.data.keys().hasOnly(['memberUid', 'memberEmail', 'memberName', 'memberId', 'amount', 'method', 'holderName', 'accountNumber', 'ifscCode', 'upiId', 'status', 'createdAt', 'approvedBy', 'approvedAt', 'completedBy', 'completedAt', 'rejectionReason', 'payoutReference', 'reservedAmount'])
+        && request.resource.data.memberUid == request.auth.uid
+        && request.resource.data.memberEmail == myEmail()
+        && request.resource.data.amount is number && request.resource.data.amount > 0
+        && request.resource.data.method in ['bank', 'upi']
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.approvedBy == '' && request.resource.data.completedBy == ''
+        && request.resource.data.rejectionReason == '' && request.resource.data.payoutReference == ''
+        && request.resource.data.reservedAmount == request.resource.data.amount
+        && existsAfter(/databases/$(database)/documents/ff_withdrawalBalances/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/ff_withdrawalBalances/$(request.auth.uid)).data.reservedBalance == get(/databases/$(database)/documents/ff_withdrawalBalances/$(request.auth.uid)).data.reservedBalance + request.resource.data.amount;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedBy', 'approvedAt', 'completedBy', 'completedAt', 'rejectionReason', 'payoutReference'])
+        && ((resource.data.status == 'PENDING' && request.resource.data.status == 'APPROVED' && request.resource.data.approvedBy == myEmail())
+          || (resource.data.status in ['PENDING', 'APPROVED'] && request.resource.data.status in ['REJECTED', 'CANCELLED'])
+          || (resource.data.status == 'APPROVED' && request.resource.data.status == 'PAID' && request.resource.data.completedBy == myEmail()))
+        && ((request.resource.data.status in ['REJECTED', 'CANCELLED'])
+          ? getAfter(/databases/$(database)/documents/ff_withdrawalBalances/$(resource.data.memberUid)).data.reservedBalance == get(/databases/$(database)/documents/ff_withdrawalBalances/$(resource.data.memberUid)).data.reservedBalance - resource.data.amount
+          : (request.resource.data.status == 'PAID'
+            ? getAfter(/databases/$(database)/documents/ff_withdrawalBalances/$(resource.data.memberUid)).data.assignedBalance == get(/databases/$(database)/documents/ff_withdrawalBalances/$(resource.data.memberUid)).data.assignedBalance - resource.data.amount
+            : true));
+      allow delete: if false;
+    }
+
     match /ff_weeklyPledges/{uid} {
       allow get: if isAdmin() || (isActiveMember() && request.auth.uid == uid);
       allow list: if isAdmin();
@@ -857,12 +911,12 @@ service cloud.firestore {
     match /ff_admin_notifications/{notificationId} {
       allow get, list: if isAdmin();
       allow create: if isActiveMember()
-        && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'claimId', 'isRead', 'createdAt'])
-        && request.resource.data.title == 'Payment Claim Review'
+        && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'claimId', 'withdrawalId', 'isRead', 'createdAt'])
+        && ((request.resource.data.type == 'payment_claim_review' && request.resource.data.title == 'Payment Claim Review' && request.resource.data.claimId is string)
+          || (request.resource.data.type == 'withdrawal_request' && request.resource.data.title == 'New Withdrawal Request' && request.resource.data.withdrawalId is string))
         && request.resource.data.body is string && request.resource.data.body.size() > 0
         && request.resource.data.body.size() <= 300
-        && request.resource.data.type == 'payment_claim_review'
-        && request.resource.data.claimId is string && validUtr(request.resource.data.claimId)
+        && (request.resource.data.type != 'payment_claim_review' || validUtr(request.resource.data.claimId))
         && request.resource.data.isRead == false
         && request.resource.data.createdAt is timestamp;
       allow update: if isAdmin()

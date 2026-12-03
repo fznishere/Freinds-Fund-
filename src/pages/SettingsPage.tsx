@@ -10,6 +10,8 @@ import { AlertMessage, ConfirmDialog, EmptyState, PageHeading, useInlineConfirm 
 import { UpiQr } from '../components/UpiQr';
 import { logout } from '../services/auth';
 import { ThemeSelector } from '../components/ThemeSelector';
+import type { WithdrawalSettings } from '../types';
+import { DEFAULT_WITHDRAWAL_SETTINGS, loadWithdrawalSettings, saveWithdrawalSettings } from '../services/withdrawals';
 
 const fields: Array<{ key: SettingKey; label: string; hint: string; money?: boolean }> = [
   { key: 'MAX_MEMBERS', label: 'Maximum active members', hint: 'The app will stop new active profiles at this number.' },
@@ -34,6 +36,11 @@ export function SettingsPage() {
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [paymentMessage, setPaymentMessage] = useState('');
+  const [withdrawalValues, setWithdrawalValues] = useState<WithdrawalSettings>({ ...DEFAULT_WITHDRAWAL_SETTINGS });
+  const [withdrawalLoading, setWithdrawalLoading] = useState(true);
+  const [withdrawalBusy, setWithdrawalBusy] = useState(false);
+  const [withdrawalError, setWithdrawalError] = useState('');
+  const [withdrawalMessage, setWithdrawalMessage] = useState('');
   const { confirm, element } = useInlineConfirm();
   useEffect(() => { if (settings) setValues({ ...settings }); }, [settings]);
   useEffect(() => {
@@ -42,6 +49,14 @@ export function SettingsPage() {
     void loadPaymentSettings().then((loaded) => { if (live) setPaymentValues(loaded); })
       .catch((e) => { if (live) setPaymentError(e instanceof Error ? e.message : 'UPI settings could not be loaded.'); })
       .finally(() => { if (live) setPaymentLoading(false); });
+    return () => { live = false; };
+  }, [profile?.uid, profile?.role]);
+  useEffect(() => {
+    if (profile?.role !== 'admin') return;
+    let live = true;
+    void loadWithdrawalSettings().then((loaded) => { if (live) setWithdrawalValues(loaded); })
+      .catch((e) => { if (live) setWithdrawalError(e instanceof Error ? e.message : 'Withdrawal settings could not be loaded.'); })
+      .finally(() => { if (live) setWithdrawalLoading(false); });
     return () => { live = false; };
   }, [profile?.uid, profile?.role]);
 
@@ -68,6 +83,14 @@ export function SettingsPage() {
     } catch (e) { setPaymentError(e instanceof Error ? e.message : 'UPI settings could not be saved.'); }
     finally { setPaymentBusy(false); }
   };
+  const saveWithdrawals = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!profile) return;
+    setWithdrawalBusy(true); setWithdrawalError(''); setWithdrawalMessage('');
+    try { await saveWithdrawalSettings(withdrawalValues, profile.email); setWithdrawalValues(await loadWithdrawalSettings()); setWithdrawalMessage('Withdrawal settings saved.'); }
+    catch (e) { setWithdrawalError(e instanceof Error ? e.message : 'Withdrawal settings could not be saved.'); }
+    finally { setWithdrawalBusy(false); }
+  };
 
   const upiIdError = paymentValues.upiId ? validateUpiId(paymentValues.upiId) : '';
   let previewUri = '';
@@ -85,6 +108,17 @@ export function SettingsPage() {
       <div className="settings-grid">{fields.map((field) => <label className="setting-card" key={field.key}><span className="setting-card__name">{field.label}</span><small>{field.hint}</small><div className="setting-card__input">{field.money && <span>₹</span>}<input type="number" step="1" min="0" value={values[field.key]} onChange={(event) => updateValue(field.key, event.target.value)} /></div></label>)}</div>
       <div className="settings-note"><b>Defaults from the original setup:</b> {Object.entries(APP_CONFIG.defaultSettings).map(([key, value]) => `${key} = ${value}`).join(' · ')}. Member count is stored as operational metadata in the same config document.</div>
       <div className="dialog-actions"><button className="button button--gold" disabled={busy}><Save size={15} />Save settings</button></div>
+    </form>
+
+    <form className="panel withdrawal-settings-card" onSubmit={(event) => void saveWithdrawals(event)}>
+      <div className="panel-heading"><div><h2>Withdrawal Settings</h2><p>Admin-controlled balances only. No automatic balance from contributions, UTR payments, deposits, loans or penalties.</p></div><SlidersHorizontal size={19} color="#5ce1ff" /></div>
+      {withdrawalError && <AlertMessage>{withdrawalError}</AlertMessage>}{withdrawalMessage && <AlertMessage kind="success">{withdrawalMessage}</AlertMessage>}
+      {withdrawalLoading ? <div className="busy-state">Loading withdrawal settings…</div> : <>
+        <label className="checkbox-row upi-toggle"><input type="checkbox" checked={withdrawalValues.enabled} onChange={(event) => setWithdrawalValues((current) => ({ ...current, enabled: event.target.checked }))} /><span><strong>Enable Withdrawals</strong><small>Members can submit new requests only when enabled.</small></span></label>
+        <div className="settings-grid"><label className="setting-card"><span className="setting-card__name">Bank Account method</span><small>Allow bank-account payout requests.</small><input type="checkbox" checked={withdrawalValues.bankEnabled} onChange={(event) => setWithdrawalValues((current) => ({ ...current, bankEnabled: event.target.checked }))} /></label><label className="setting-card"><span className="setting-card__name">UPI method</span><small>Allow UPI payout requests.</small><input type="checkbox" checked={withdrawalValues.upiEnabled} onChange={(event) => setWithdrawalValues((current) => ({ ...current, upiEnabled: event.target.checked }))} /></label></div>
+        <div className="settings-note"><b>Rules:</b> no minimum amount; positive amounts only; Admin approval is compulsory; PENDING and APPROVED retain reservations; REJECTED and CANCELLED release them; PAID permanently deducts after actual payout.</div>
+        <div className="dialog-actions"><button className="button button--gold" disabled={withdrawalBusy}><Save size={15} />{withdrawalBusy ? 'Saving…' : 'Save Withdrawal Settings'}</button></div>
+      </>}
     </form>
 
     <form className="panel upi-settings-card" onSubmit={(event) => void savePayments(event)}>
