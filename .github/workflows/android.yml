@@ -185,7 +185,8 @@ jobs:
           curl -fL --retry 3 -o "exact/Friends-Fund-updated-debug(1)-exact-copy.apk" "https://github.com/fznishere/Freinds-Fund-/releases/download/exact-working-apk-2026-12-04/Friends-Fund-updated-debug.1.-exact-copy.apk"
           curl -fL --retry 3 -o "exact/Friends-Fund-updated-debug(1)-exact-copy.zip" "https://github.com/fznishere/Freinds-Fund-/releases/download/exact-working-apk-2026-12-04/Friends-Fund-updated-debug.1.-exact-copy.zip"
           sha256sum exact/*
-          test "$(sha256sum exact/Friends-Fund-updated-debug(1)-exact-copy.apk | cut -d' ' -f1)" = "79d0e340eb3d242450c0b4cc411f013fec9e5d25fc8ee97d3baf388d901d96fd"
+          APK_SHA=$(sha256sum "exact/Friends-Fund-updated-debug(1)-exact-copy.apk" | cut -d' ' -f1)
+          test "$APK_SHA" = "79d0e340eb3d242450c0b4cc411f013fec9e5d25fc8ee97d3baf388d901d96fd"
       - name: Upload exact APK and ZIP artifacts
         uses: actions/upload-artifact@v4
         with:
