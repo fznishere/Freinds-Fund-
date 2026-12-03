@@ -2,6 +2,12 @@ name: Friends Fund Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      exact_working_apk:
+        description: 'Publish the exact user-supplied working APK and ZIP without rebuilding'
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
 
@@ -14,6 +20,7 @@ concurrency:
 
 jobs:
   build:
+    if: inputs.exact_working_apk != true
     name: Build Friends Fund APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -56,7 +63,7 @@ jobs:
             echo '::error::Repository must not contain ZIP/APK build inputs.'
             exit 1
           fi
-          grep -R -Fq 'ff_payment_claims' src || { echo '::error::Payment claim source marker is missing'; exit 1; }
+          grep -R -Fq 'ff_upi_claims' src || { echo '::error::Payment claim source marker is missing'; exit 1; }
           grep -R -Fq 'FRIENDS FUND' src || { echo '::error::FRIENDS FUND source marker is missing'; exit 1; }
           echo 'Repository source validation passed.'
 
@@ -162,3 +169,27 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           
+
+  exact-working-apk:
+    if: inputs.exact_working_apk == true
+    name: Publish exact working APK (no rebuild)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download exact release assets
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p exact
+          curl -fL --retry 3 -o "exact/Friends-Fund-updated-debug(1)-exact-copy.apk" "https://github.com/fznishere/Freinds-Fund-/releases/download/exact-working-apk-2026-12-04/Friends-Fund-updated-debug.1.-exact-copy.apk"
+          curl -fL --retry 3 -o "exact/Friends-Fund-updated-debug(1)-exact-copy.zip" "https://github.com/fznishere/Freinds-Fund-/releases/download/exact-working-apk-2026-12-04/Friends-Fund-updated-debug.1.-exact-copy.zip"
+          sha256sum exact/*
+          test "$(sha256sum exact/Friends-Fund-updated-debug(1)-exact-copy.apk | cut -d' ' -f1)" = "79d0e340eb3d242450c0b4cc411f013fec9e5d25fc8ee97d3baf388d901d96fd"
+      - name: Upload exact APK and ZIP artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Friends-Fund-updated-debug-exact-working
+          path: exact/*
+          if-no-files-found: error
+          retention-days: 30
