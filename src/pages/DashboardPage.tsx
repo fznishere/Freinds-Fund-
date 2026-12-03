@@ -12,6 +12,9 @@ import { listPaymentClaims, loadPaymentSettings, subscribePaymentClaims } from '
 import { listHelpRequests } from '../services/helpRequests';
 import { loadWeeklyPledge } from '../services/weeklyPledges';
 import { AlertMessage, BusyState, EmptyState, PageHeading, StatusBadge } from '../components';
+import { WithdrawalPanel } from '../components/WithdrawalPanel';
+import { loadWithdrawalSettings } from '../services/withdrawals';
+import type { WithdrawalSettings } from '../types';
 
 export function DashboardPage() {
   const { profile } = useAuth();
@@ -26,6 +29,7 @@ export function DashboardPage() {
   const [pendingUpiClaims, setPendingUpiClaims] = useState(0);
   const [weeklyReminderEnabled, setWeeklyReminderEnabled] = useState<boolean | null>(null);
   const [openHelpRequests, setOpenHelpRequests] = useState(0);
+  const [withdrawalSettings, setWithdrawalSettings] = useState<WithdrawalSettings | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
 
@@ -37,6 +41,8 @@ export function DashboardPage() {
       try {
         void loadPaymentSettings().then((paymentSettings) => { if (live) setUpiEnabled(paymentSettings.enabled); })
           .catch(() => { if (live) setUpiEnabled(false); });
+        void loadWithdrawalSettings().then((value) => { if (live) setWithdrawalSettings(value); })
+          .catch(() => { if (live) setWithdrawalSettings(null); });
         if (isAdmin) void listHelpRequests('', true).then((rows) => { if (live) setOpenHelpRequests(rows.filter((request) => request.status === 'open').length); })
           .catch(() => { if (live) setOpenHelpRequests(0); });
         const [transactionRows, contributionRows, loanRows, penaltyRows, memberRows, paymentClaims] = await Promise.all([
@@ -116,6 +122,7 @@ export function DashboardPage() {
         <div className={`stat-card ${penaltyTotal > 0 ? 'stat-card--danger' : 'stat-card--success'}`}><span className="stat-card__label"><ShieldAlert size={15} /> Penalty due</span><strong className="stat-card__value">{formatINR(penaltyTotal)}</strong><span className="stat-card__note">Assessed by Admin</span></div>
       </div>
       {weeklyReminderEnabled === false && <section className="panel semantic-card semantic-card--warning weekly-reminder-home-card"><div className="panel-heading"><div><h2>Set up your weekly reminder</h2><p>Choose a day and time to receive a reminder on this device.</p></div><Clock3 size={19} /></div><Link to="/profile" className="button button--quiet">Set reminder</Link></section>}
+      {withdrawalSettings && <WithdrawalPanel profile={profile!} settings={withdrawalSettings} />}
       {upiEnabled && <section className="panel upi-home-card semantic-card semantic-card--info"><div className="panel-heading"><div><h2>Pay the Admin by UPI</h2><p>Pay directly, then submit your UTR. Admin approval is required.</p></div></div><Link to="/pay" className="button button--gold">Pay by UPI</Link></section>}
       <div className="two-column">
         <section className={`panel semantic-card ${memberWeekPaid ? 'semantic-card--success' : 'semantic-card--danger'}`}><div className="panel-heading"><div><h2>My weekly status</h2><p>Latest recorded contribution week.</p></div><Link to="/contributions" className="link-button">View weeks →</Link></div>

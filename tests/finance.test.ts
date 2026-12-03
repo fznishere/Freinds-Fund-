@@ -4,6 +4,7 @@ import { validateAmount, validateLoanInput, validateMemberInput, validateSetting
 import { APP_CONFIG, formatINR } from '../src/constants/config';
 import { validateUtr } from '../src/lib/upi';
 import { MAX_HELP_DATA_URL_CHARS, MAX_HELP_FILE_BYTES, MAX_HELP_FILES, MAX_HELP_PHOTOS, MAX_HELP_PHOTO_BYTES, validateHelpAttachment, validateHelpAttachments, type HelpAttachment } from '../src/lib/help';
+import { availableWithdrawalBalance, balancesAfterWithdrawal, isAllowedWithdrawalTransition, validateWithdrawalAmount } from '../src/lib/withdrawals';
 
 const defaults = APP_CONFIG.defaultSettings;
 
@@ -71,5 +72,22 @@ describe('UPI and Help attachment validation', () => {
     expect(validateHelpAttachments(Array.from({ length: MAX_HELP_FILES }, file))).toBeNull();
     expect(validateHelpAttachments(Array.from({ length: MAX_HELP_FILES + 1 }, file))).toContain('1 file');
     expect(validateHelpAttachments([photo(MAX_HELP_PHOTO_BYTES + 1)])).toContain('350 KB');
+  });
+});
+
+describe('withdrawal business rules', () => {
+  it('reserves only available admin-assigned balance and rejects overspending', () => {
+    expect(availableWithdrawalBalance(5000, 1000)).toBe(4000);
+    expect(validateWithdrawalAmount(4000, 4000)).toBeNull();
+    expect(validateWithdrawalAmount(4001, 4000)).toContain('available balance');
+    expect(validateWithdrawalAmount(0, 4000)).toContain('positive');
+  });
+  it('keeps reservations through approval and releases or deducts exactly once', () => {
+    expect(balancesAfterWithdrawal('APPROVED', 1000, 5000, 1000, 0)).toEqual({ assignedBalance: 5000, reservedBalance: 1000, paidTotal: 0 });
+    expect(balancesAfterWithdrawal('REJECTED', 1000, 5000, 1000, 0)).toEqual({ assignedBalance: 5000, reservedBalance: 0, paidTotal: 0 });
+    expect(balancesAfterWithdrawal('PAID', 1000, 5000, 1000, 0)).toEqual({ assignedBalance: 4000, reservedBalance: 0, paidTotal: 1000 });
+    expect(isAllowedWithdrawalTransition('PENDING', 'APPROVED')).toBe(true);
+    expect(isAllowedWithdrawalTransition('APPROVED', 'PAID')).toBe(true);
+    expect(isAllowedWithdrawalTransition('PAID', 'PAID')).toBe(false);
   });
 });

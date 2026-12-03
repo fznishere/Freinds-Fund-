@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { CircleHelp, Home, Landmark, ListChecks, MessageCircle, Settings as SettingsIcon, Users } from 'lucide-react';
+import { CircleHelp, Home, Landmark, ListChecks, MessageCircle, Settings as SettingsIcon, Users, WalletCards } from 'lucide-react';
 import { APP_CONFIG } from './constants/config';
 import { useAuth } from './context';
 import { EXTERNAL_LINKS, openExternalLink } from './services/externalLinks';
@@ -58,6 +58,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   danger = false,
+  children,
 }: {
   title: string;
   description: string;
@@ -65,10 +66,11 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
   danger?: boolean;
+  children?: ReactNode;
 }) {
   return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}>
     <section className="dialog-card" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
-      <p className="eyebrow">PLEASE CONFIRM</p><h2 id="dialog-title">{title}</h2><p className="muted">{description}</p>
+      <p className="eyebrow">PLEASE CONFIRM</p><h2 id="dialog-title">{title}</h2><p className="muted">{description}</p>{children}
       <div className="dialog-actions"><button className="button button--quiet" onClick={onCancel}>Cancel</button><button className={`button ${danger ? 'button--danger' : 'button--gold'}`} onClick={onConfirm}>{confirmLabel}</button></div>
     </section>
   </div>;
@@ -81,6 +83,7 @@ const navItems = [
   { to: '/transactions', label: 'History', Icon: Landmark },
   { to: '/loans', label: 'Loans', Icon: CircleHelp },
   { to: '/settings', label: 'Settings', Icon: SettingsIcon, adminOnly: true },
+  { to: '/withdrawals', label: 'Payouts', Icon: WalletCards, adminOnly: true },
 ];
 
 export function AppShell() {

@@ -23,6 +23,7 @@ import { ProfilePage } from './pages/ProfilePage';
 import { AdminChatThreadPage, AdminChatsPage, MemberChatPage } from './pages/ChatPages';
 import { MemberPaymentPage } from './pages/MemberPaymentPage';
 import { AdminPaymentReviewPage } from './pages/AdminPaymentReviewPage';
+import { WithdrawalsPage } from './pages/WithdrawalsPage';
 import { subscribePaymentClaims } from './services/paymentClaims';
 import { cancelWeeklyReminder, notifyAdminOfPendingClaims, notifyMemberClaimStatus, scheduleWeeklyReminder } from './services/localNotifications';
 import { loadWeeklyPledge } from './services/weeklyPledges';
@@ -165,6 +166,7 @@ function RouteTree() {
       <Route path="/chats/:memberUid" element={<AdminChatThreadPage />} />
       <Route path="/pay" element={<MemberPaymentPage />} />
       <Route path="/upi-review" element={<AdminPaymentReviewPage />} />
+      <Route path="/withdrawals" element={<WithdrawalsPage />} />
       <Route path="/help/new/:topic" element={<HelpRequestFormPage />} />
       <Route path="/help/requests/:id" element={<HelpRequestDetailPage />} />
       <Route path="/help/inbox" element={<AdminHelpInboxPage />} />

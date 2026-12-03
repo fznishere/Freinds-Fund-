@@ -7,6 +7,49 @@ export type CashType = 'weekly' | 'repayment' | 'penalty' | 'loan_given' | 'reve
 export type LoanStatus = 'pending_witnesses' | 'active' | 'rejected' | 'closed';
 export type PaymentPurpose = 'weekly' | 'loan' | 'penalty';
 export type PaymentClaimStatus = 'pending' | 'approved' | 'rejected';
+export type WithdrawalMethod = 'bank' | 'upi';
+export type WithdrawalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'PAID';
+
+export interface WithdrawalSettings {
+  enabled: boolean;
+  bankEnabled: boolean;
+  upiEnabled: boolean;
+  updatedAt?: Timestamp;
+  updatedBy: string;
+}
+
+export interface MemberWithdrawalBalance {
+  uid: string;
+  assignedBalance: number;
+  reservedBalance: number;
+  paidTotal: number;
+  eligible: boolean;
+  updatedAt?: Timestamp;
+  updatedBy?: string;
+}
+
+export interface Withdrawal {
+  id: string;
+  memberUid: string;
+  memberEmail: string;
+  memberName: string;
+  memberId: string;
+  amount: number;
+  method: WithdrawalMethod;
+  holderName: string;
+  accountNumber: string;
+  ifscCode: string;
+  upiId: string;
+  status: WithdrawalStatus;
+  reservedAmount: number;
+  createdAt?: Timestamp;
+  approvedBy: string;
+  approvedAt?: Timestamp | null;
+  completedBy: string;
+  completedAt?: Timestamp | null;
+  rejectionReason: string;
+  payoutReference: string;
+}
 
 export interface UserProfile {
   id: string;

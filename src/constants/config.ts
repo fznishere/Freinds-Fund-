@@ -8,6 +8,7 @@ export const APP_CONFIG = {
   footerText: 'Powered by INS4N3 x 4SAKEN',
   settingsDocumentId: 'config',
   paymentSettingsDocumentId: 'payment',
+  withdrawalSettingsDocumentId: 'withdrawal',
   bootstrapDocumentId: 'bootstrap',
   defaultSettings: {
     MAX_MEMBERS: 50,
@@ -38,6 +39,8 @@ export const COLLECTIONS = {
   settings: `${APP_CONFIG.collectionPrefix}settings`,
   paymentClaims: 'ff_payment_claims',
   utrLocks: `${APP_CONFIG.collectionPrefix}utrLocks`,
+  withdrawalBalances: `${APP_CONFIG.collectionPrefix}withdrawalBalances`,
+  withdrawals: `${APP_CONFIG.collectionPrefix}withdrawals`,
   weeklyPledges: `${APP_CONFIG.collectionPrefix}weeklyPledges`,
   helpRequests: `${APP_CONFIG.collectionPrefix}helpRequests`,
 } as const;
