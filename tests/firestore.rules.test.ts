@@ -339,6 +339,85 @@ describe('Firestore security rules', () => {
     await assertSucceeds(getDocs(collection(adminDb, COLLECTIONS.weeklyPledges)));
   });
 
+  it('reserves withdrawal funds atomically, protects payout details and appends one immutable payout ledger entry', async () => {
+    await seedCommon();
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, COLLECTIONS.settings, APP_CONFIG.withdrawalSettingsDocumentId), {
+        enabled: true, bankEnabled: true, upiEnabled: true, updatedAt: Timestamp.now(), updatedBy: 'admin@example.com',
+      });
+      await setDoc(doc(db, COLLECTIONS.withdrawalBalances, 'member-uid'), {
+        uid: 'member-uid', assignedBalance: 1000, reservedBalance: 0, paidTotal: 0, eligible: true, updatedAt: Timestamp.now(), updatedBy: 'admin@example.com',
+      });
+    });
+    const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
+    const otherDb = testEnv.authenticatedContext('other-uid', { email: 'other@example.com', email_verified: true }).firestore();
+    const adminDb = testEnv.authenticatedContext('admin-uid', { email: 'admin@example.com', email_verified: true }).firestore();
+    const withdrawalData = {
+      memberUid: 'member-uid', memberEmail: 'member@example.com', memberName: 'member', memberId: 'FF-MEMBER',
+      amount: 200, method: 'bank', holderName: 'Member', accountNumber: '12345678', ifscCode: 'SBIN0001234', upiId: '',
+      status: 'PENDING', createdAt: Timestamp.now(), approvedBy: '', approvedAt: null,
+      completedBy: '', completedAt: null, rejectionReason: '', payoutReference: '', reservedAmount: 200,
+    };
+    const requestRef = doc(memberDb, COLLECTIONS.withdrawals, 'withdrawal-one');
+    const create = writeBatch(memberDb);
+    create.set(requestRef, withdrawalData);
+    create.update(doc(memberDb, COLLECTIONS.withdrawalBalances, 'member-uid'), {
+      reservedBalance: 200, updatedAt: Timestamp.now(), lastWithdrawalId: 'withdrawal-one',
+    });
+    create.set(doc(memberDb, COLLECTIONS.adminNotifications, 'withdrawal-one-notice'), {
+      title: 'New Withdrawal Request', body: 'A member requested a withdrawal.', type: 'withdrawal_request',
+      withdrawalId: 'withdrawal-one', isRead: false, createdAt: Timestamp.now(),
+    });
+    await assertSucceeds(create.commit());
+    await assertSucceeds(getDoc(requestRef));
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.withdrawals, 'withdrawal-one')));
+    await assertFails(updateDoc(requestRef, { status: 'PAID' }));
+    await assertFails(updateDoc(doc(memberDb, COLLECTIONS.withdrawalBalances, 'member-uid'), { assignedBalance: 5000 }));
+
+    await assertSucceeds(updateDoc(doc(adminDb, COLLECTIONS.withdrawals, 'withdrawal-one'), {
+      status: 'APPROVED', approvedBy: 'admin@example.com', approvedAt: Timestamp.now(),
+    }));
+    const paid = writeBatch(adminDb);
+    paid.update(doc(adminDb, COLLECTIONS.withdrawals, 'withdrawal-one'), {
+      status: 'PAID', completedBy: 'admin@example.com', completedAt: Timestamp.now(), payoutReference: 'REF123',
+    });
+    paid.update(doc(adminDb, COLLECTIONS.withdrawalBalances, 'member-uid'), {
+      assignedBalance: 800, reservedBalance: 0, paidTotal: 200, updatedAt: Timestamp.now(), updatedBy: 'admin@example.com',
+    });
+    paid.set(doc(adminDb, COLLECTIONS.transactions, 'withdrawal__withdrawal-one'), {
+      memberEmail: 'member@example.com', memberId: 'FF-MEMBER', memberName: 'member', type: 'withdrawal', amount: 200,
+      date: '2026-12-04', note: 'Withdrawal payout · REF123', withdrawalId: 'withdrawal-one', method: 'bank',
+      createdAt: Timestamp.now(), createdBy: 'admin@example.com',
+    });
+    await assertSucceeds(paid.commit());
+    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.transactions, 'withdrawal__withdrawal-one')));
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.transactions, 'withdrawal__withdrawal-one')));
+    await assertFails(updateDoc(doc(adminDb, COLLECTIONS.transactions, 'withdrawal__withdrawal-one'), { amount: 1 }));
+
+    const rejectedRequest = doc(memberDb, COLLECTIONS.withdrawals, 'withdrawal-two');
+    const rejectionRequest = writeBatch(memberDb);
+    rejectionRequest.set(rejectedRequest, { ...withdrawalData, amount: 100, reservedAmount: 100, createdAt: Timestamp.now() });
+    rejectionRequest.update(doc(memberDb, COLLECTIONS.withdrawalBalances, 'member-uid'), {
+      reservedBalance: 100, updatedAt: Timestamp.now(), lastWithdrawalId: 'withdrawal-two',
+    });
+    rejectionRequest.set(doc(memberDb, COLLECTIONS.adminNotifications, 'withdrawal-two-notice'), {
+      title: 'New Withdrawal Request', body: 'A member requested a withdrawal.', type: 'withdrawal_request',
+      withdrawalId: 'withdrawal-two', isRead: false, createdAt: Timestamp.now(),
+    });
+    await assertSucceeds(rejectionRequest.commit());
+    const rejected = writeBatch(adminDb);
+    rejected.update(doc(adminDb, COLLECTIONS.withdrawals, 'withdrawal-two'), {
+      status: 'REJECTED', rejectionReason: 'Details need correction.',
+    });
+    rejected.update(doc(adminDb, COLLECTIONS.withdrawalBalances, 'member-uid'), {
+      assignedBalance: 800, reservedBalance: 0, paidTotal: 200, updatedAt: Timestamp.now(), updatedBy: 'admin@example.com',
+    });
+    await assertSucceeds(rejected.commit());
+    await assertSucceeds(getDoc(rejectedRequest));
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.withdrawals, 'withdrawal-two')));
+  });
+
   it('enforces one pending UPI claim per weekly target and a unique 12-digit UTR', async () => {
     await seedCommon();
     const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();

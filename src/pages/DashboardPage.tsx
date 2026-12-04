@@ -13,11 +13,11 @@ import { listHelpRequests } from '../services/helpRequests';
 import { loadWeeklyPledge } from '../services/weeklyPledges';
 import { AlertMessage, BusyState, EmptyState, PageHeading, StatusBadge } from '../components';
 import { WithdrawalPanel } from '../components/WithdrawalPanel';
-import { loadWithdrawalSettings } from '../services/withdrawals';
+import { loadWithdrawalSettings, subscribeWithdrawals } from '../services/withdrawals';
 import type { WithdrawalSettings } from '../types';
 
 export function DashboardPage() {
-  const { profile } = useAuth();
+  const { profile, authUser } = useAuth();
   const { settings } = useFundSettings();
   const isAdmin = profile?.role === 'admin';
   const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
@@ -30,6 +30,7 @@ export function DashboardPage() {
   const [weeklyReminderEnabled, setWeeklyReminderEnabled] = useState<boolean | null>(null);
   const [openHelpRequests, setOpenHelpRequests] = useState(0);
   const [withdrawalSettings, setWithdrawalSettings] = useState<WithdrawalSettings | null>(null);
+  const [pendingWithdrawals, setPendingWithdrawals] = useState(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
 
@@ -72,10 +73,15 @@ export function DashboardPage() {
     return () => { active = false; };
   }, [isAdmin, profile?.uid, profile?.role]);
 
+  useEffect(() => {
+    if (!isAdmin) { setPendingWithdrawals(0); return; }
+    return subscribeWithdrawals('', true, (rows) => setPendingWithdrawals(rows.filter((row) => row.status === 'PENDING').length), () => undefined);
+  }, [isAdmin]);
+
   const currentWeek = indianWeekKey(new Date());
   const weekPaid = contributions.filter((item) => item.weekKey === currentWeek);
   const activeMembers = members.filter((member) => member.role === 'member' && member.status === 'active');
-  const balance = useMemo(() => transactions.reduce((sum, item) => sum + (['loan_given', 'reversal'].includes(item.type) ? -item.amount : item.amount), 0), [transactions]);
+  const balance = useMemo(() => transactions.reduce((sum, item) => sum + (['loan_given', 'reversal', 'withdrawal'].includes(item.type) ? -item.amount : item.amount), 0), [transactions]);
   const activeLoans = loans.filter((loan) => loan.status === 'active');
   const overdueLoans = activeLoans.filter((loan) => loan.dueAt && deadlineStatus(loan.dueAt.toDate()).overdue);
   const currentUserLoan = activeLoans.find((loan) => loan.borrowerUid === profile?.uid || loan.borrowerEmail === profile?.email);
@@ -90,7 +96,7 @@ export function DashboardPage() {
 
   if (busy) return <BusyState label="Gathering the latest fund records…" />;
   return <>
-    <PageHeading title={isAdmin ? 'Fund overview' : `Hello, ${profile?.fullName.split(' ')[0]}`} subtitle={isAdmin ? 'A clear view of payments confirmed by the Admin.' : 'Your contributions, loan status and recent activity.'} action={<Link to="/transactions" className="button button--quiet button--small">History</Link>} />
+    <PageHeading title={isAdmin ? 'Fund overview' : `Hello, ${authUser?.displayName?.trim() || profile?.fullName?.trim() || profile?.username?.trim() || 'Member'}`} subtitle={isAdmin ? 'A clear view of payments confirmed by the Admin.' : 'Your contributions, loan status and recent activity.'} action={<Link to="/transactions" className="button button--quiet button--small">History</Link>} />
     <div className="cash-disclosure cash-disclosure--panel">This app does not process payments. Members pay the Admin directly (cash or UPI) and the app only records what the Admin confirms.</div>
     {error && <AlertMessage>{error}</AlertMessage>}
     {isAdmin ? <>
@@ -107,6 +113,7 @@ export function DashboardPage() {
         <div className="progress-meta"><span>{weekPaid.length} of {activeMembers.length} members paid</span><span>{Math.round(progress)}%</span></div>
       </section>
       <section className="panel upi-home-card"><div className="panel-heading"><div><h2>UPI payment claims</h2><p>Verify each UTR against your bank app/SMS before approving.</p></div><span className="upi-count-badge" aria-label={`${pendingUpiClaims} pending UPI claims`}>{pendingUpiClaims}</span></div><Link to="/upi-review" className="button button--quiet">Review UPI payments</Link></section>
+      <section className="panel upi-home-card"><div className="panel-heading"><div><h2>Withdrawal requests</h2><p>Approve requests first; mark paid only after sending the payout.</p></div><span className="upi-count-badge" aria-label={`${pendingWithdrawals} pending withdrawal requests`}>{pendingWithdrawals}</span></div><Link to="/withdrawals" className="button button--quiet">Manage withdrawals</Link></section>
       <section className="panel upi-home-card"><div className="panel-heading"><div><h2>Help requests</h2><p>Review member support messages and attachments.</p></div><span className="upi-count-badge" aria-label={`${openHelpRequests} open help requests`}>{openHelpRequests}</span></div><Link to="/help/inbox" className="button button--quiet">Open Help inbox</Link></section>
       <div className="two-column" style={{ marginTop: 14 }}>
         <section className="panel"><div className="panel-heading"><div><h2>Overdue loans</h2><p>Deadlines are calculated from cash handover.</p></div><Link to="/loans" className="link-button">View loans →</Link></div>
@@ -134,7 +141,7 @@ export function DashboardPage() {
         </section>
       </div>
       <section className="panel" style={{ marginTop: 14 }}><div className="panel-heading"><div><h2>Recent activity</h2><p>Your recorded cash entries.</p></div><Link to="/transactions" className="link-button">Full history →</Link></div>
-        {transactions.slice(0, 4).map((row) => { const activityType = row.type === 'weekly' ? 'weekly' : row.type === 'reversal' ? 'reversal' : row.type === 'penalty' ? 'penalty' : row.type === 'loan_given' || row.type === 'repayment' ? 'loan' : 'weekly'; const debit = row.type === 'loan_given' || row.type === 'reversal'; return <div className="list-row recent-activity-row" key={row.id}><div className="recent-activity-icon" data-type={activityType}>{activityType === 'reversal' ? <RotateCcw size={16} /> : activityType === 'penalty' ? <ShieldAlert size={16} /> : activityType === 'loan' ? <Wallet size={16} /> : <CalendarCheck size={16} />}</div><div className="list-row__main"><strong>{row.type.replace('_', ' ').toUpperCase()}</strong><span>{row.date} · {row.note || 'Cash entry'}</span></div><span className={`money ${debit ? 'money--debit' : 'money--credit'}`}>{debit ? <ArrowDownLeft size={14} /> : <ArrowUpRight size={14} />}{formatINR(row.amount)}</span></div>; })}
+        {transactions.slice(0, 4).map((row) => { const activityType = row.type === 'weekly' ? 'weekly' : row.type === 'reversal' ? 'reversal' : row.type === 'penalty' ? 'penalty' : row.type === 'loan_given' || row.type === 'repayment' ? 'loan' : row.type === 'withdrawal' ? 'withdrawal' : 'weekly'; const debit = row.type === 'loan_given' || row.type === 'reversal' || row.type === 'withdrawal'; return <div className="list-row recent-activity-row" key={row.id}><div className="recent-activity-icon" data-type={activityType}>{activityType === 'reversal' ? <RotateCcw size={16} /> : activityType === 'penalty' ? <ShieldAlert size={16} /> : activityType === 'loan' || activityType === 'withdrawal' ? <Wallet size={16} /> : <CalendarCheck size={16} />}</div><div className="list-row__main"><strong>{row.type.replace('_', ' ').toUpperCase()}</strong><span>{row.date} · {row.note || 'Cash entry'}</span></div><span className={`money ${debit ? 'money--debit' : 'money--credit'}`}>{debit ? <ArrowDownLeft size={14} /> : <ArrowUpRight size={14} />}{formatINR(row.amount)}</span></div>; })}
         {!transactions.length && <EmptyState title="No activity yet" note="Nothing has been recorded for your account." />}
       </section>
     </>}

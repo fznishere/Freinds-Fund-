@@ -3,7 +3,7 @@ import type { FundSettings } from './constants/config';
 
 export type UserRole = 'admin' | 'member';
 export type MemberStatus = 'active' | 'inactive';
-export type CashType = 'weekly' | 'repayment' | 'penalty' | 'loan_given' | 'reversal';
+export type CashType = 'weekly' | 'repayment' | 'penalty' | 'loan_given' | 'reversal' | 'withdrawal';
 export type LoanStatus = 'pending_witnesses' | 'active' | 'rejected' | 'closed';
 export type PaymentPurpose = 'weekly' | 'loan' | 'penalty';
 export type PaymentClaimStatus = 'pending' | 'approved' | 'rejected';

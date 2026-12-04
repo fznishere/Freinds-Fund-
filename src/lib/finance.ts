@@ -16,8 +16,7 @@ export function calculatePenalty(
 
 export function signedLedgerAmount(type: CashType, amount: number): number {
   const value = Number.isFinite(amount) ? Math.abs(amount) : 0;
-  if (type === 'loan_given') return -value;
-  if (type === 'reversal') return -value;
+  if (type === 'loan_given' || type === 'reversal' || type === 'withdrawal') return -value;
   return value;
 }
 

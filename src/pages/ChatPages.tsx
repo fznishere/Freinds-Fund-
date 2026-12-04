@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type UIEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
-import { AlertCircle, ArrowLeft, Camera as CameraIcon, FileText, ImagePlus, MessageCircle, Paperclip, Search, Send, Smile, X, Download } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowLeft, Camera as CameraIcon, FileText, ImagePlus, MessageCircle, Paperclip, RotateCcw, Search, Send, Smile, X, Download } from 'lucide-react';
 import { useAuth } from '../context';
 import type { ChatMessage, ChatThread, UserProfile } from '../types';
 import { AlertMessage, BusyState, EmptyState, PageHeading } from '../components';
@@ -14,7 +14,21 @@ const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
 const EMOJIS = ['😀','😁','😂','🤣','😊','😍','🥰','😘','😎','🤝','🙏','👍','👏','🎉','❤️','💙','✨','🔥','💯','😢','😅','🤔','🙌','✅'];
 
 function formatMessageTime(value?: { toDate: () => Date }) {
-  return value ? value.toDate().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Sending…';
+  return value ? value.toDate().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : 'Sending…';
+}
+
+function messageDateKey(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function messageDateLabel(date: Date) {
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  const key = messageDateKey(date);
+  if (key === messageDateKey(today)) return 'Today';
+  if (key === messageDateKey(yesterday)) return 'Yesterday';
+  return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 }
 
 function AttachmentPreview({ file }: { file: File }) {
@@ -61,7 +75,11 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
   const [uploadProgress, setUploadProgress] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [sendError, setSendError] = useState('');
+  const [chatViewportHeight, setChatViewportHeight] = useState(() => typeof window === 'undefined' ? 0 : window.visualViewport?.height ?? window.innerHeight);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
   const galleryRef = useRef<HTMLInputElement>(null);
   const documentRef = useRef<HTMLInputElement>(null);
 
@@ -80,7 +98,31 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
     return () => { active = false; unThread(); unMessages(); };
   }, [memberUid, memberName, adminMode, profile?.uid]);
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages.length]);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const updateHeight = () => setChatViewportHeight(viewport?.height ?? window.innerHeight);
+    updateHeight();
+    window.addEventListener('resize', updateHeight);
+    viewport?.addEventListener('resize', updateHeight);
+    return () => { window.removeEventListener('resize', updateHeight); viewport?.removeEventListener('resize', updateHeight); };
+  }, []);
+
+  useEffect(() => {
+    if (stickToBottomRef.current) endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length]);
+
+  const handleMessageScroll = (event: UIEvent<HTMLDivElement>) => {
+    const element = event.currentTarget;
+    const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 56;
+    stickToBottomRef.current = atBottom;
+    setShowScrollBottom(!atBottom && messages.length > 0);
+  };
+
+  const scrollToBottom = () => {
+    stickToBottomRef.current = true;
+    setShowScrollBottom(false);
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  };
 
   const validateFile = (candidate: File) => {
     const allowed = ['image/jpeg','image/png','application/pdf','text/plain','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
@@ -109,10 +151,10 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
     }
   };
 
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
+  const send = async (event?: FormEvent) => {
+    event?.preventDefault();
     if (!profile || (!text.trim() && !file)) return;
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setSendError('');
     try {
       if (file) {
         setUploadProgress(0);
@@ -124,7 +166,7 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
       }
       setEmojiOpen(false);
     } catch (issue) {
-      setError(issue instanceof Error ? issue.message : 'Message could not be sent.');
+      setSendError(issue instanceof Error ? issue.message : 'Message could not be sent.');
     }
     finally { setBusy(false); }
   };
@@ -132,18 +174,23 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
   if (loading) return <BusyState label="Opening private chat…" />;
   const headingName = adminMode ? memberName : adminPublic.displayName;
   const headingPhoto = adminMode ? memberPhoto : adminPublic.photoDataUrl;
-  return <section className="panel chat-conversation">
-    <div className="chat-conversation__header"><Link to={adminMode ? '/chats' : '/profile'} className="button button--quiet button--small" aria-label="Back"><ArrowLeft size={17} /></Link><ProfileAvatar name={headingName} photoDataUrl={headingPhoto} size="sm" className="chat-avatar" /><div><strong>{headingName}</strong><span>{adminMode ? 'Private member conversation' : 'Private chat with Admin'}</span></div></div>
+  const viewportStyle = { '--chat-viewport-height': `${chatViewportHeight || window.innerHeight}px` } as CSSProperties & { '--chat-viewport-height': string };
+  return <section className="panel chat-conversation chat-conversation--thread" style={viewportStyle}>
+    <div className="chat-conversation__header"><Link to={adminMode ? '/chats' : '/profile'} className="button button--quiet button--small" aria-label="Back"><ArrowLeft size={17} /></Link><ProfileAvatar name={headingName} photoDataUrl={headingPhoto} size="sm" className="chat-avatar" /><div className="chat-conversation__identity"><strong>{headingName}</strong><span><i className="chat-status-dot" />{adminMode ? 'Member · private 1:1 chat' : 'Admin · private 1:1 chat'}</span></div></div>
     {error && <AlertMessage>{error}</AlertMessage>}
-    <div className="chat-messages" role="log" aria-label="Chat messages">
+    <div className="chat-messages" role="log" aria-label="Chat messages" aria-live="polite" onScroll={handleMessageScroll}>
       {!messages.length && <EmptyState title="No messages yet" note="Send a private message to start the conversation." icon={<MessageCircle size={20} />} />}
-      {messages.map((message) => {
+      {messages.map((message, index) => {
         const own = message.senderUid === profile?.uid;
-        return <article key={message.id} className={`chat-message${own ? ' chat-message--own' : ''}`}><span className="chat-message__sender">{own ? 'You' : adminMode ? 'Member' : 'Admin'}</span>{message.text && <p>{message.text}</p>}{message.attachment && <MessageAttachment attachment={message.attachment} memberUid={memberUid} />}<time>{formatMessageTime(message.createdAt)}</time></article>;
+        const date = message.createdAt?.toDate();
+        const previousDate = index > 0 ? messages[index - 1].createdAt?.toDate() : undefined;
+        const showDate = date && (!previousDate || messageDateKey(date) !== messageDateKey(previousDate));
+        return <div className="chat-message-group" key={message.id}>{showDate && <div className="chat-date-separator"><span>{messageDateLabel(date)}</span></div>}<article className={`chat-message${own ? ' chat-message--own' : ''}`}><span className="chat-message__sender">{own ? 'You' : adminMode ? 'Member' : 'Admin'}</span>{message.text && <p>{message.text}</p>}{message.attachment && <MessageAttachment attachment={message.attachment} memberUid={memberUid} />}<time dateTime={date?.toISOString()}>{formatMessageTime(message.createdAt)}</time></article></div>;
       })}<div ref={endRef} />
+      {showScrollBottom && <button type="button" className="chat-scroll-bottom" onClick={scrollToBottom} aria-label="Scroll to latest messages"><ArrowDown size={17} />Latest</button>}
     </div>
     <form className="chat-composer" onSubmit={(event) => void send(event)}>
-      {file && <div className="chat-selected-file"><AttachmentPreview file={file} /><button type="button" aria-label="Remove attachment" disabled={busy} onClick={() => setFile(null)}><X size={17} /></button></div>}
+      {file && <div className={`chat-selected-file${file.type.startsWith('image/') ? ' chat-selected-file--image' : ''}`}><AttachmentPreview file={file} />{file.type.startsWith('image/') ? <div className="chat-selected-file__actions"><button type="submit" className="button button--gold button--small" disabled={busy}><Send size={14} />{busy ? 'Sending…' : 'Send photo'}</button><button type="button" className="chat-cancel-attachment" disabled={busy} onClick={() => setFile(null)}>Cancel</button></div> : <button type="button" aria-label="Remove attachment" disabled={busy} onClick={() => setFile(null)}><X size={17} /></button>}</div>}
       {emojiOpen && <div className="chat-emoji-picker" aria-label="Emoji picker">{EMOJIS.map((emoji) => <button type="button" key={emoji} onClick={() => setText((current) => `${current}${emoji}`)}>{emoji}</button>)}</div>}
       <div className="chat-composer__tools">
         <button type="button" className="chat-tool-button" aria-label="Choose emoji" aria-expanded={emojiOpen} disabled={busy} onClick={() => setEmojiOpen((open) => !open)}><Smile size={19} /></button>
@@ -155,8 +202,10 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
       </div>
       <small className="chat-attachment-limit">JPG, PNG, PDF, TXT, DOC or DOCX · Up to 10 MB</small>
       <textarea aria-label="Message" maxLength={1000} rows={2} disabled={busy} placeholder="Write a private message…" value={text} onChange={(event) => setText(event.target.value)} />
+      {sendError && <div className="chat-send-error" role="alert"><span><AlertCircle size={16} />{sendError}</span><button type="button" disabled={busy} onClick={() => void send()}><RotateCcw size={14} />Retry</button></div>}
       {busy && file && <p className="chat-sending-state" role="status">Uploading attachment… {uploadProgress}%</p>}
-      <div><span>{text.length}/1000</span><button className="button button--gold" disabled={busy || (!text.trim() && !file)}><Send size={16} />{busy ? 'Sending…' : 'Send'}</button></div>
+      {busy && !file && <p className="chat-sending-state" role="status">Sending message…</p>}
+      <div><span>{text.length}/1000</span>{!(file?.type.startsWith('image/')) && <button className="button button--gold" disabled={busy || (!text.trim() && !file)}><Send size={16} />{busy ? 'Sending…' : file ? 'Send file' : 'Send'}</button>}</div>
     </form>
   </section>;
 }

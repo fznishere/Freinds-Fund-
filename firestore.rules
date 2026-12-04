@@ -20,6 +20,9 @@ service cloud.firestore {
     function settingsPath() {
       return /databases/$(database)/documents/ff_settings/config;
     }
+    function withdrawalSettingsPath() {
+      return /databases/$(database)/documents/ff_settings/withdrawal;
+    }
     function bootstrapPath() {
       return /databases/$(database)/documents/ff_settings/bootstrap;
     }
@@ -142,6 +145,115 @@ service cloud.firestore {
     }
     function validUpiId(upiId) {
       return upiId is string && upiId.matches('^[a-z0-9][a-z0-9._-]{1,98}@[a-z0-9][a-z0-9.-]{1,48}$');
+    }
+    function withdrawalPath(withdrawalId) {
+      return /databases/$(database)/documents/ff_withdrawals/$(withdrawalId);
+    }
+    function withdrawalBalancePath(uid) {
+      return /databases/$(database)/documents/ff_withdrawalBalances/$(uid);
+    }
+    function validWithdrawalRequestCreate(data, withdrawalId) {
+      let balance = withdrawalBalancePath(request.auth.uid);
+      return isActiveMember()
+        && exists(withdrawalSettingsPath())
+        && get(withdrawalSettingsPath()).data.enabled == true
+        && ((data.method == 'bank' && get(withdrawalSettingsPath()).data.bankEnabled == true)
+          || (data.method == 'upi' && get(withdrawalSettingsPath()).data.upiEnabled == true))
+        && data.keys().hasOnly(['memberUid', 'memberEmail', 'memberName', 'memberId', 'amount', 'method', 'holderName', 'accountNumber', 'ifscCode', 'upiId', 'status', 'createdAt', 'approvedBy', 'approvedAt', 'completedBy', 'completedAt', 'rejectionReason', 'payoutReference', 'reservedAmount'])
+        && data.memberUid == request.auth.uid && data.memberEmail == myEmail()
+        && data.memberName == get(userPath(myEmail())).data.fullName
+        && data.memberId == get(userPath(myEmail())).data.memberId
+        && data.amount is number && data.amount > 0
+        && data.reservedAmount == data.amount
+        && data.holderName is string && data.holderName.size() > 0 && data.holderName.size() <= 100
+        && data.method in ['bank', 'upi']
+        && ((data.method == 'bank'
+            && data.accountNumber is string && data.accountNumber.matches('^[0-9]{6,24}$')
+            && data.ifscCode is string && data.ifscCode.matches('^[A-Z]{4}0[A-Z0-9]{6}$')
+            && data.upiId == '')
+          || (data.method == 'upi' && data.accountNumber == '' && data.ifscCode == ''
+            && data.upiId is string && validUpiId(data.upiId)))
+        && data.status == 'PENDING' && data.createdAt is timestamp
+        && data.approvedBy == '' && data.approvedAt == null
+        && data.completedBy == '' && data.completedAt == null
+        && data.rejectionReason == '' && data.payoutReference == ''
+        && exists(balance) && existsAfter(balance)
+        && get(balance).data.uid == request.auth.uid
+        && get(balance).data.eligible != false
+        && get(balance).data.assignedBalance is number
+        && get(balance).data.reservedBalance is number
+        && get(balance).data.reservedBalance >= 0
+        && get(balance).data.assignedBalance >= get(balance).data.reservedBalance
+        && get(balance).data.reservedBalance + data.amount <= get(balance).data.assignedBalance
+        && getAfter(balance).data.assignedBalance == get(balance).data.assignedBalance
+        && getAfter(balance).data.reservedBalance == get(balance).data.reservedBalance + data.amount
+        && getAfter(balance).data.paidTotal == get(balance).data.paidTotal
+        && getAfter(balance).data.lastWithdrawalId == withdrawalId;
+    }
+    function validWithdrawalReview(withdrawalId) {
+      let next = request.resource.data;
+      let before = resource.data;
+      let balance = withdrawalBalancePath(before.memberUid);
+      let ledgerId = 'withdrawal__' + withdrawalId;
+      let ledgerPath = transactionPath(ledgerId);
+      return before.memberUid is string && exists(balance) && existsAfter(balance)
+        && next.diff(before).affectedKeys().hasOnly(['status', 'approvedBy', 'approvedAt', 'completedBy', 'completedAt', 'rejectionReason', 'payoutReference'])
+        && next.memberUid == before.memberUid && next.memberEmail == before.memberEmail
+        && next.memberName == before.memberName && next.memberId == before.memberId
+        && next.amount == before.amount && next.reservedAmount == before.reservedAmount
+        && next.method == before.method && next.holderName == before.holderName
+        && next.accountNumber == before.accountNumber && next.ifscCode == before.ifscCode && next.upiId == before.upiId
+        && next.createdAt == before.createdAt
+        && ((before.status == 'PENDING' && next.status == 'APPROVED'
+              && next.approvedBy == myEmail() && next.approvedAt is timestamp
+              && next.completedBy == '' && next.completedAt == null
+              && next.rejectionReason == '' && next.payoutReference == ''
+              && getAfter(balance).data.reservedBalance == get(balance).data.reservedBalance
+              && getAfter(balance).data.assignedBalance == get(balance).data.assignedBalance
+              && getAfter(balance).data.paidTotal == get(balance).data.paidTotal)
+          || (before.status in ['PENDING', 'APPROVED'] && next.status in ['REJECTED', 'CANCELLED']
+              && next.approvedBy == before.approvedBy && next.approvedAt == before.approvedAt
+              && next.completedBy == before.completedBy && next.completedAt == before.completedAt
+              && (next.status == 'CANCELLED' || (next.rejectionReason is string && next.rejectionReason.size() > 0 && next.rejectionReason.size() <= 240))
+              && next.payoutReference == before.payoutReference
+              && get(balance).data.reservedBalance >= before.amount
+              && getAfter(balance).data.reservedBalance == get(balance).data.reservedBalance - before.amount
+              && getAfter(balance).data.assignedBalance == get(balance).data.assignedBalance
+              && getAfter(balance).data.paidTotal == get(balance).data.paidTotal)
+          || (before.status == 'APPROVED' && next.status == 'PAID'
+              && next.approvedBy == before.approvedBy && next.approvedAt == before.approvedAt
+              && next.completedBy == myEmail() && next.completedAt is timestamp
+              && next.rejectionReason == before.rejectionReason
+              && next.payoutReference is string && next.payoutReference.size() <= 120
+              && get(balance).data.reservedBalance >= before.amount
+              && get(balance).data.assignedBalance >= before.amount
+              && getAfter(balance).data.reservedBalance == get(balance).data.reservedBalance - before.amount
+              && getAfter(balance).data.assignedBalance == get(balance).data.assignedBalance - before.amount
+              && getAfter(balance).data.paidTotal == get(balance).data.paidTotal + before.amount
+              && !exists(ledgerPath) && existsAfter(ledgerPath)
+              && getAfter(ledgerPath).data.type == 'withdrawal'
+              && getAfter(ledgerPath).data.withdrawalId == withdrawalId
+              && getAfter(ledgerPath).data.memberEmail == before.memberEmail
+              && getAfter(ledgerPath).data.memberId == before.memberId
+              && getAfter(ledgerPath).data.amount == before.amount));
+    }
+    function validWithdrawalLedger(data, transactionId) {
+      let target = withdrawalPath(data.withdrawalId);
+      return transactionId == 'withdrawal__' + data.withdrawalId
+        && data.type == 'withdrawal' && data.withdrawalId is string
+        && data.keys().hasOnly(['memberEmail', 'memberId', 'memberName', 'type', 'amount', 'date', 'note', 'withdrawalId', 'method', 'createdAt', 'createdBy'])
+        && data.memberEmail is string && data.memberId is string && data.memberName is string
+        && data.amount is number && data.amount > 0
+        && data.method in ['bank', 'upi'] && data.date is string && data.note is string
+        && data.createdAt is timestamp && data.createdBy == myEmail()
+        && !exists(transactionPath(transactionId)) && existsAfter(target)
+        && get(target).data.status == 'APPROVED' && getAfter(target).data.status == 'PAID'
+        && getAfter(target).data.memberEmail == data.memberEmail
+        && getAfter(target).data.memberId == data.memberId
+        && getAfter(target).data.memberName == data.memberName
+        && getAfter(target).data.amount == data.amount
+        && getAfter(target).data.method == data.method
+        && getAfter(target).data.completedBy == myEmail();
     }
     function targetValue(data) {
       return data.purpose == 'weekly' ? data.weekKey
@@ -383,13 +495,36 @@ service cloud.firestore {
     match /ff_withdrawalBalances/{uid} {
       allow get: if isAdmin() || (isActiveMember() && request.auth.uid == uid);
       allow list: if isAdmin();
-      allow create, update: if isAdmin()
-        && request.resource.data.keys().hasOnly(['uid', 'assignedBalance', 'reservedBalance', 'paidTotal', 'eligible', 'updatedAt', 'updatedBy'])
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['uid', 'assignedBalance', 'reservedBalance', 'paidTotal', 'eligible', 'updatedAt', 'updatedBy', 'lastWithdrawalId'])
         && request.resource.data.uid == uid
         && request.resource.data.assignedBalance is number && request.resource.data.assignedBalance >= request.resource.data.reservedBalance
         && request.resource.data.reservedBalance is number && request.resource.data.reservedBalance >= 0
         && request.resource.data.paidTotal is number && request.resource.data.paidTotal >= 0
         && request.resource.data.eligible is bool;
+      allow update: if (isAdmin()
+          && request.resource.data.keys().hasOnly(['uid', 'assignedBalance', 'reservedBalance', 'paidTotal', 'eligible', 'updatedAt', 'updatedBy', 'lastWithdrawalId'])
+          && request.resource.data.uid == uid
+          && request.resource.data.assignedBalance is number && request.resource.data.assignedBalance >= request.resource.data.reservedBalance
+          && request.resource.data.reservedBalance is number && request.resource.data.reservedBalance >= 0
+          && request.resource.data.paidTotal is number && request.resource.data.paidTotal >= 0
+          && request.resource.data.eligible is bool)
+        || (isActiveMember() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reservedBalance', 'updatedAt', 'lastWithdrawalId'])
+          && request.resource.data.uid == uid
+          && request.resource.data.assignedBalance == resource.data.assignedBalance
+          && request.resource.data.paidTotal == resource.data.paidTotal
+          && request.resource.data.eligible == resource.data.eligible
+          && request.resource.data.reservedBalance is number
+          && request.resource.data.reservedBalance > resource.data.reservedBalance
+          && request.resource.data.reservedBalance <= request.resource.data.assignedBalance
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.lastWithdrawalId is string
+          && existsAfter(withdrawalPath(request.resource.data.lastWithdrawalId))
+          && !exists(withdrawalPath(request.resource.data.lastWithdrawalId))
+          && getAfter(withdrawalPath(request.resource.data.lastWithdrawalId)).data.memberUid == uid
+          && getAfter(withdrawalPath(request.resource.data.lastWithdrawalId)).data.status == 'PENDING'
+          && getAfter(withdrawalPath(request.resource.data.lastWithdrawalId)).data.amount == request.resource.data.reservedBalance - resource.data.reservedBalance);
       allow delete: if false;
     }
 
@@ -635,14 +770,16 @@ service cloud.firestore {
       allow create: if isAdmin()
         && request.resource.data.amount is number
         && request.resource.data.amount > 0
-        && request.resource.data.type in ['weekly', 'repayment', 'penalty', 'loan_given', 'reversal']
+        && request.resource.data.type in ['weekly', 'repayment', 'penalty', 'loan_given', 'reversal', 'withdrawal']
         && (request.resource.data.type != 'weekly'
           || request.resource.data.amount == get(settingsPath()).data.WEEKLY_CONTRIBUTION)
-        && (request.resource.data.keys().hasAny(['method'])
-          ? (request.resource.data.method == 'upi'
-            && request.resource.data.keys().hasAny(['utr'])
-            && validUpiTransaction(request.resource.data, transactionId))
-          : !request.resource.data.keys().hasAny(['utr']))
+        && (request.resource.data.type == 'withdrawal'
+          ? validWithdrawalLedger(request.resource.data, transactionId)
+          : (request.resource.data.keys().hasAny(['method'])
+            ? (request.resource.data.method == 'upi'
+              && request.resource.data.keys().hasAny(['utr'])
+              && validUpiTransaction(request.resource.data, transactionId))
+            : !request.resource.data.keys().hasAny(['utr'])))
         && (request.resource.data.type != 'reversal'
           || validReversal(request.resource.data, transactionId));
       allow update, delete: if false;
@@ -675,29 +812,8 @@ service cloud.firestore {
 
     match /ff_withdrawals/{withdrawalId} {
       allow get, list: if isAdmin() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
-      allow create: if isActiveMember()
-        && request.resource.data.keys().hasOnly(['memberUid', 'memberEmail', 'memberName', 'memberId', 'amount', 'method', 'holderName', 'accountNumber', 'ifscCode', 'upiId', 'status', 'createdAt', 'approvedBy', 'approvedAt', 'completedBy', 'completedAt', 'rejectionReason', 'payoutReference', 'reservedAmount'])
-        && request.resource.data.memberUid == request.auth.uid
-        && request.resource.data.memberEmail == myEmail()
-        && request.resource.data.amount is number && request.resource.data.amount > 0
-        && request.resource.data.method in ['bank', 'upi']
-        && request.resource.data.status == 'PENDING'
-        && request.resource.data.createdAt is timestamp
-        && request.resource.data.approvedBy == '' && request.resource.data.completedBy == ''
-        && request.resource.data.rejectionReason == '' && request.resource.data.payoutReference == ''
-        && request.resource.data.reservedAmount == request.resource.data.amount
-        && existsAfter(/databases/$(database)/documents/ff_withdrawalBalances/$(request.auth.uid))
-        && getAfter(/databases/$(database)/documents/ff_withdrawalBalances/$(request.auth.uid)).data.reservedBalance == get(/databases/$(database)/documents/ff_withdrawalBalances/$(request.auth.uid)).data.reservedBalance + request.resource.data.amount;
-      allow update: if isAdmin()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedBy', 'approvedAt', 'completedBy', 'completedAt', 'rejectionReason', 'payoutReference'])
-        && ((resource.data.status == 'PENDING' && request.resource.data.status == 'APPROVED' && request.resource.data.approvedBy == myEmail())
-          || (resource.data.status in ['PENDING', 'APPROVED'] && request.resource.data.status in ['REJECTED', 'CANCELLED'])
-          || (resource.data.status == 'APPROVED' && request.resource.data.status == 'PAID' && request.resource.data.completedBy == myEmail()))
-        && ((request.resource.data.status in ['REJECTED', 'CANCELLED'])
-          ? getAfter(/databases/$(database)/documents/ff_withdrawalBalances/$(resource.data.memberUid)).data.reservedBalance == get(/databases/$(database)/documents/ff_withdrawalBalances/$(resource.data.memberUid)).data.reservedBalance - resource.data.amount
-          : (request.resource.data.status == 'PAID'
-            ? getAfter(/databases/$(database)/documents/ff_withdrawalBalances/$(resource.data.memberUid)).data.assignedBalance == get(/databases/$(database)/documents/ff_withdrawalBalances/$(resource.data.memberUid)).data.assignedBalance - resource.data.amount
-            : true));
+      allow create: if validWithdrawalRequestCreate(request.resource.data, withdrawalId);
+      allow update: if isAdmin() && validWithdrawalReview(withdrawalId);
       allow delete: if false;
     }
 
@@ -913,7 +1029,10 @@ service cloud.firestore {
       allow create: if isActiveMember()
         && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'claimId', 'withdrawalId', 'isRead', 'createdAt'])
         && ((request.resource.data.type == 'payment_claim_review' && request.resource.data.title == 'Payment Claim Review' && request.resource.data.claimId is string)
-          || (request.resource.data.type == 'withdrawal_request' && request.resource.data.title == 'New Withdrawal Request' && request.resource.data.withdrawalId is string))
+          || (request.resource.data.type == 'withdrawal_request' && request.resource.data.title == 'New Withdrawal Request' && request.resource.data.withdrawalId is string
+            && existsAfter(withdrawalPath(request.resource.data.withdrawalId))
+            && getAfter(withdrawalPath(request.resource.data.withdrawalId)).data.memberUid == request.auth.uid
+            && getAfter(withdrawalPath(request.resource.data.withdrawalId)).data.status == 'PENDING'))
         && request.resource.data.body is string && request.resource.data.body.size() > 0
         && request.resource.data.body.size() <= 300
         && (request.resource.data.type != 'payment_claim_review' || validUtr(request.resource.data.claimId))

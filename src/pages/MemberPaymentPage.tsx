@@ -251,7 +251,7 @@ export function MemberPaymentPage() {
       });
       setUtr(''); setPaidDate('');
       await reload();
-      setMessage('Sent to Admin for verification. Your payment is recorded only after the Admin approves.');
+      setMessage('UTR Submitted Successfully! Waiting for Admin approval.');
     } catch (e) { setError(e instanceof Error ? e.message : 'The payment claim could not be submitted.'); }
     finally { setBusy(false); }
   };
@@ -264,7 +264,7 @@ export function MemberPaymentPage() {
   return <>
     <PageHeading title="Pay by UPI" subtitle="Pay the Admin directly in your own UPI app, then submit the UTR for review." />
     {loadError && <AlertMessage>{loadError}</AlertMessage>}
-    {error && <AlertMessage>{error}</AlertMessage>}{message && <AlertMessage kind="info">{message}</AlertMessage>}
+    {error && <AlertMessage>{error}</AlertMessage>}{message && <AlertMessage kind={message.startsWith('UTR Submitted Successfully') ? 'success' : 'info'}>{message}</AlertMessage>}
     <div className="cash-disclosure cash-disclosure--panel">This app does not process payments. Pay the Admin directly (cash or UPI); the app only records a UPI claim after Admin verification.</div>
     <section className="panel upi-payee-card">
       <div className="panel-heading"><div><p className="eyebrow">PAY THE ADMIN DIRECTLY</p><h2>{paymentSettings.payeeName}</h2><p>UPI ID</p></div><Smartphone size={20} color="#5ce1ff" /></div>
@@ -304,7 +304,7 @@ export function MemberPaymentPage() {
           <small id="utr-hint" className={utr && validateUtr(utr) ? 'help-validation-error small' : 'muted small'}>{utr && validateUtr(utr) ? validateUtr(utr) : 'Enter exactly 12 digits from your successful payment receipt.'}</small>
           <label>Payment date (optional)<input type="date" max={localDateKey()} value={paidDate} onChange={(event) => setPaidDate(event.target.value)} /></label>
           <div className="upi-claim-summary"><span>{purposeLabel}{purpose === 'weekly' ? ` · week of ${currentWeek}` : ''}</span><strong>{formatUpiRupees(amount)}</strong></div>
-          <button className="button button--gold button--full" disabled={busy || hasPendingTarget || !targetAvailable || !validateUtr(utr) || amount <= 0}>{busy ? 'Sending claim…' : 'I have paid — submit UTR'}</button>
+          <button className={`button button--full utr-submit-button${validateUtr(utr) ? ' is-ready' : ''}`} disabled={busy || hasPendingTarget || !targetAvailable || !validateUtr(utr) || amount <= 0}>{busy ? 'Sending claim…' : 'I have paid — submit UTR'}</button>
         </form>
         <p className="muted small upi-honesty-note">Submitting a UTR does not mark this as paid. The Admin must match the UTR and amount in their bank app/SMS and approve it.</p>
       </section>

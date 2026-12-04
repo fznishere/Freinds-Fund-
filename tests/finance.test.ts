@@ -17,15 +17,16 @@ describe('penalty calculation', () => {
 });
 
 describe('ledger math', () => {
-  it('adds cash received and subtracts loans given and reversals', () => {
+  it('adds cash received and subtracts loans, reversals and completed withdrawals', () => {
     const result = calculateFundBalance([
       { type: 'weekly', amount: defaults.WEEKLY_CONTRIBUTION },
       { type: 'repayment', amount: defaults.WEEKLY_CONTRIBUTION },
       { type: 'penalty', amount: defaults.PENALTY_FIRST },
       { type: 'loan_given', amount: defaults.MAX_LOAN },
       { type: 'reversal', amount: defaults.PENALTY_STEP },
+      { type: 'withdrawal', amount: 100 },
     ]);
-    expect(result).toBe(defaults.WEEKLY_CONTRIBUTION * 2 + defaults.PENALTY_FIRST - defaults.MAX_LOAN - defaults.PENALTY_STEP);
+    expect(result).toBe(defaults.WEEKLY_CONTRIBUTION * 2 + defaults.PENALTY_FIRST - defaults.MAX_LOAN - defaults.PENALTY_STEP - 100);
   });
 });
 

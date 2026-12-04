@@ -119,6 +119,7 @@ export interface WithdrawalInput {
   method: WithdrawalMethod;
   holderName: string;
   accountNumber?: string;
+  confirmAccountNumber?: string;
   ifscCode?: string;
   upiId?: string;
 }
@@ -129,14 +130,15 @@ function validateInput(input: WithdrawalInput, settings: WithdrawalSettings, bal
   if (balance.eligible === false) throw new Error('Withdrawal access is disabled for your account.');
   const amountError = validateWithdrawalAmount(input.amount, balance.assignedBalance - balance.reservedBalance);
   if (amountError) throw new Error(amountError);
-  if (!input.holderName.trim()) throw new Error('Enter the account or UPI holder name.');
+  if (!input.holderName.trim() || input.holderName.trim().length > 100) throw new Error('Enter an account or UPI holder name (maximum 100 characters).');
   if (input.method === 'bank') {
     if (!settings.bankEnabled) throw new Error('Bank withdrawals are disabled by the Admin.');
-    if (!input.accountNumber || !/^\d{6,24}$/.test(input.accountNumber) || input.accountNumber !== input.accountNumber.trim()) throw new Error('Enter a valid bank account number.');
+    if (!input.accountNumber || !/^\d{6,24}$/.test(input.accountNumber)) throw new Error('Enter a valid bank account number.');
+    if (input.accountNumber !== input.confirmAccountNumber) throw new Error('Account numbers do not match.');
     if (!input.ifscCode || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(input.ifscCode.toUpperCase())) throw new Error('Enter a valid IFSC code.');
   } else {
     if (!settings.upiEnabled) throw new Error('UPI withdrawals are disabled by the Admin.');
-    if (!input.upiId || !/^[\w.-]{2,}@[\w.-]{2,}$/.test(input.upiId.trim())) throw new Error('Enter a valid UPI ID.');
+    if (!input.upiId || !/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(input.upiId.trim())) throw new Error('Enter a valid UPI ID.');
   }
 }
 
@@ -151,12 +153,17 @@ export async function submitWithdrawal(input: WithdrawalInput): Promise<string> 
     const [settingsSnapshot, memberSnapshot, currentBalance, existing] = await Promise.all([
       transaction.get(settingsRef()), transaction.get(doc(db(), COLLECTIONS.users, input.member.email)), transaction.get(balanceRef(uid)), transaction.get(request),
     ]);
-    if (!settingsSnapshot.exists() || settingsSnapshot.data().enabled !== true) throw new Error('Withdrawals are currently disabled by the Admin.');
+    if (!settingsSnapshot.exists() || settingsSnapshot.data().enabled !== true
+      || (input.method === 'bank' && settingsSnapshot.data().bankEnabled !== true)
+      || (input.method === 'upi' && settingsSnapshot.data().upiEnabled !== true)) throw new Error('This withdrawal method is currently disabled by the Admin.');
     if (!memberSnapshot.exists() || memberSnapshot.data().uid !== uid || memberSnapshot.data().status !== 'active') throw new Error('Your member profile is not active.');
     if (existing.exists()) throw new Error('This withdrawal request already exists.');
+    if (!currentBalance.exists()) throw new Error('No Admin-assigned withdrawal balance is available.');
     const current = currentBalance.exists() ? currentBalance.data() : {};
     const assigned = Number(current.assignedBalance ?? 0);
     const reserved = Number(current.reservedBalance ?? 0);
+    const liveBalance = { uid, assignedBalance: assigned, reservedBalance: reserved, paidTotal: Number(current.paidTotal ?? 0), eligible: current.eligible !== false };
+    validateInput(input, { enabled: true, bankEnabled: settingsSnapshot.data().bankEnabled === true, upiEnabled: settingsSnapshot.data().upiEnabled === true, updatedBy: '' }, liveBalance);
     if (current.eligible === false || input.amount > assigned - reserved) throw new Error('The amount exceeds the current available balance. Refresh and try again.');
     transaction.set(request, {
       memberUid: uid, memberEmail: input.member.email, memberName: input.member.fullName, memberId: input.member.memberId,
@@ -165,7 +172,7 @@ export async function submitWithdrawal(input: WithdrawalInput): Promise<string> 
       status: 'PENDING', createdAt: serverTimestamp(), approvedBy: '', approvedAt: null, completedBy: '', completedAt: null,
       rejectionReason: '', payoutReference: '', reservedAmount: input.amount,
     });
-    transaction.set(balanceRef(uid), { uid, assignedBalance: assigned, reservedBalance: reserved + input.amount, paidTotal: Number(current.paidTotal ?? 0), eligible: current.eligible !== false, updatedAt: serverTimestamp() }, { merge: true });
+    transaction.update(balanceRef(uid), { reservedBalance: reserved + input.amount, updatedAt: serverTimestamp(), lastWithdrawalId: request.id });
     transaction.set(adminNotification, {
       title: 'New Withdrawal Request', body: `${input.member.fullName} requested ₹${input.amount.toLocaleString('en-IN')}.`, type: 'withdrawal_request', withdrawalId: request.id, isRead: false, createdAt: serverTimestamp(),
     });
@@ -192,6 +199,9 @@ export async function reviewWithdrawal(id: string, action: 'APPROVE' | 'REJECT' 
     const withdrawal = fromWithdrawal(id, snapshot.data());
     const balanceSnapshot = await transaction.get(balanceRef(withdrawal.memberUid));
     if (!balanceSnapshot.exists()) throw new Error('Member balance record is missing.');
+    const financialHistory = doc(db(), COLLECTIONS.transactions, `withdrawal__${id}`);
+    const historySnapshot = action === 'PAID' ? await transaction.get(financialHistory) : null;
+    if (historySnapshot?.exists()) throw new Error('This payout has already been recorded.');
     const balance = balanceSnapshot.data();
     const reserved = Number(balance.reservedBalance ?? 0);
     const notification = doc(collection(db(), COLLECTIONS.notifications));
@@ -208,6 +218,13 @@ export async function reviewWithdrawal(id: string, action: 'APPROVE' | 'REJECT' 
       if (reserved < withdrawal.amount) throw new Error('Reserved balance is inconsistent; stop and investigate.');
       transaction.update(request, { status: 'PAID', completedBy: admin.email, completedAt: serverTimestamp(), payoutReference: payoutReference.trim() });
       transaction.update(balanceRef(withdrawal.memberUid), { assignedBalance: Number(balance.assignedBalance ?? 0) - withdrawal.amount, reservedBalance: reserved - withdrawal.amount, paidTotal: Number(balance.paidTotal ?? 0) + withdrawal.amount, updatedAt: serverTimestamp(), updatedBy: admin.email });
+      transaction.set(financialHistory!, {
+        memberEmail: withdrawal.memberEmail, memberId: withdrawal.memberId, memberName: withdrawal.memberName,
+        type: 'withdrawal', amount: withdrawal.amount,
+        date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
+        note: `Withdrawal payout${payoutReference.trim() ? ` · ${payoutReference.trim()}` : ''}`,
+        withdrawalId: id, method: withdrawal.method, createdAt: serverTimestamp(), createdBy: admin.email,
+      });
     }
     const notificationBody = action === 'APPROVE'
       ? `Your withdrawal request for ₹${withdrawal.amount.toLocaleString('en-IN')} was approved. It is not paid until the Admin completes the payout.`

@@ -100,7 +100,7 @@ export function AppShell() {
     : [navItems[0], navItems[2], navItems[3], navItems[4], { to: '/profile', label: 'Profile', Icon: Users }];
   return <div className={`app-frame${isChatRoute ? ' app-frame--chat' : ''}`}>
     <header className="topbar">
-      <Link to="/dashboard" className="topbar-brand topbar-brand--text-only" aria-label="FRIENDS FUND home"><span className="topbar-brand__name">FRIENDS <b>FUND</b></span></Link>
+      <Link to="/dashboard" className="topbar-brand topbar-brand--text-only" aria-label="FRIENDS FUND home"><span className="topbar-brand__copy"><span className="topbar-brand__name">FRIENDS <b>FUND</b></span><small>Cash Ledger</small></span></Link>
       <div className="topbar-actions">
         <Link to={profile?.role === 'admin' ? '/chats' : '/chat'} className="topbar-chat" aria-label={profile?.role === 'admin' ? 'Open Chats' : 'Chat with Admin'}>
           <MessageCircle size={24} aria-hidden="true" />

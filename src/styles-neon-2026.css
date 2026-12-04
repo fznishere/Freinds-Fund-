@@ -230,6 +230,34 @@ input:focus, textarea:focus, select:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.chat-conversation__identity span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #5ce1ff;
+  box-shadow: 0 0 9px rgba(92, 225, 255, .4);
+}
+.chat-message-group { display: flex; flex-direction: column; width: 100%; }
+.chat-date-separator { display: flex; justify-content: center; margin: 6px 0 12px; }
+.chat-date-separator span { padding: 5px 10px; border: 1px solid rgba(128, 171, 217, .13); border-radius: 99px; color: #9db5d1; background: rgba(10, 21, 39, .9); font-size: 10px; font-weight: 650; }
+.chat-message time { margin-top: 2px; font-variant-numeric: tabular-nums; }
+.chat-scroll-bottom { position: sticky; z-index: 2; bottom: 9px; align-self: center; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; margin-top: -42px; padding: 0 12px; border: 1px solid rgba(92, 225, 255, .28); border-radius: 99px; color: #c6f4ff; background: #0d2033; box-shadow: 0 4px 16px #0008; font-size: 11px; font-weight: 700; }
+.chat-selected-file--image { flex-direction: column; align-items: stretch; }
+.chat-selected-file--image .chat-attachment-preview { align-items: flex-start; }
+.chat-selected-file--image .chat-attachment-preview img { width: 88px; height: 88px; flex: 0 0 88px; }
+.chat-selected-file__actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.chat-selected-file__actions .button { min-height: 36px; }
+.chat-cancel-attachment { min-height: 36px; padding: 0 10px; border: 1px solid rgba(134, 162, 194, .2); border-radius: 10px; color: #b4c5d9; background: transparent; font-size: 12px; font-weight: 650; }
+.chat-send-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border: 1px solid rgba(255, 116, 112, .28); border-radius: 12px; color: #ffc5c0; background: rgba(77, 26, 30, .42); font-size: 11px; }
+.chat-send-error > span, .chat-send-error button { display: inline-flex; align-items: center; gap: 6px; }
+.chat-send-error button { flex: 0 0 auto; min-height: 32px; padding: 0 9px; border: 1px solid rgba(255, 178, 170, .2); border-radius: 9px; color: #ffe1dc; background: rgba(255,255,255,.04); font-weight: 700; }
+
 .chat-attachment-limit {
   display: block;
   margin: 0 2px 7px;
@@ -273,9 +301,59 @@ input:focus, textarea:focus, select:focus {
 .app-frame--chat .app-layout { min-height: 100dvh; }
 .app-frame--chat .main-column { padding-top: max(12px, env(safe-area-inset-top, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px); }
 .app-frame--chat .bottom-nav { display: none !important; }
-.app-frame--chat .chat-conversation { height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px); min-height: 0; border-radius: 0 !important; }
+.app-frame--chat .chat-conversation--thread { height: calc(var(--chat-viewport-height, 100dvh) - 190px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); min-height: 0; border-radius: 0 !important; }
+.app-frame--chat .chat-conversation--thread .chat-composer { padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
+.app-frame--chat .chat-conversation--thread .chat-messages { scroll-padding-bottom: 16px; }
 @media (max-width: 460px) {
   .topbar { padding-inline: 20px !important; }
   .topbar-brand--text-only .topbar-brand__name { font-size: clamp(24px, 8vw, 31px) !important; letter-spacing: .3px !important; }
   .topbar-actions { gap: 14px !important; }
+}
+
+/* Compact, vertically aligned Friends Fund masthead and first-launch opt-in. */
+.topbar {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 30 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  min-height: 0 !important;
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) max(14px, calc((100vw - 1160px) / 2)) 12px !important;
+}
+.topbar-brand--text-only .topbar-brand__copy { display: grid; align-content: center; gap: 1px; }
+.topbar-brand--text-only .topbar-brand__name {
+  font-size: clamp(21px, 6.4vw, 28px) !important;
+  line-height: 1.08 !important;
+  letter-spacing: .25px !important;
+}
+.topbar-brand--text-only .topbar-brand__copy > small { color: #91aec4; font-size: 10px; font-weight: 650; line-height: 1.1; letter-spacing: .08em; text-transform: uppercase; }
+.topbar-actions { display: flex !important; align-items: center !important; gap: 10px !important; }
+.topbar-profile { display: grid !important; width: 48px !important; height: 48px !important; place-items: center; flex: 0 0 48px; }
+.topbar-profile .profile-avatar { width: 48px !important; height: 48px !important; border: 2px solid #00d8ff !important; }
+.notification-prompt-backdrop { z-index: 80 !important; }
+.notification-prompt {
+  width: min(440px, 100%);
+  padding: clamp(22px, 6vw, 32px);
+  border: 1px solid rgba(76, 212, 255, .28);
+  border-radius: 22px;
+  background: linear-gradient(160deg, #12233a, #0b1423 72%);
+  text-align: center;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, .58);
+}
+.notification-prompt__icon { display: grid; width: 54px; height: 54px; place-items: center; margin: 0 auto 12px; border: 1px solid rgba(75, 220, 255, .4); border-radius: 18px; color: #5ce1ff; background: rgba(34, 184, 223, .13); }
+.notification-prompt h2 { margin: 4px 0 10px; color: #f4fbff; font-size: clamp(23px, 6vw, 28px); }
+.notification-prompt .muted { margin: 0 auto; max-width: 36ch; line-height: 1.55; }
+.notification-prompt .dialog-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 23px; }
+.notification-prompt .dialog-actions .button { min-height: 46px; }
+.utr-submit-button { color: #607184 !important; background: #273342 !important; border: 1px solid #354354 !important; box-shadow: none !important; }
+.utr-submit-button.is-ready:not(:disabled) { color: #04131d !important; background: linear-gradient(135deg, #00e5ff, #00a9ff) !important; border-color: #42efff !important; box-shadow: 0 8px 22px rgba(0, 205, 255, .2) !important; }
+.utr-submit-button:disabled { color: #738092 !important; background: #202a37 !important; border-color: #303b49 !important; opacity: .9; }
+.withdrawal-card .status-badge--neutral,
+.admin-withdrawal-list .status-badge--neutral { color: #b9e8ff; border-color: #275b7d; background: #102b40; }
+.withdrawal-card .status-badge--neutral .status-badge__dot,
+.admin-withdrawal-list .status-badge--neutral .status-badge__dot { background: #42bdf2; }
+@media (max-width: 460px) {
+  .topbar { padding-inline: 14px !important; }
+  .topbar-brand--text-only .topbar-brand__name { font-size: clamp(20px, 6.2vw, 25px) !important; }
 }

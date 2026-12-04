@@ -10,6 +10,7 @@ import { AuthProvider, SettingsProvider, ThemeProvider, useAuth, useFundSettings
 import { AppShell, AlertMessage, BusyState, Footer, BrandLogo } from './components';
 import { HelpBubble } from './components/HelpBubble';
 import { IntroScreens } from './components/IntroScreens';
+import { NotificationPrompt } from './components/NotificationPrompt';
 import { logout, refreshVerifiedUser, sendVerificationEmail } from './services/auth';
 import { createFirstAdmin, readBootstrapState, claimMemberProfile } from './services/members';
 import { LoginPage } from './pages/LoginPage';
@@ -25,8 +26,9 @@ import { MemberPaymentPage } from './pages/MemberPaymentPage';
 import { AdminPaymentReviewPage } from './pages/AdminPaymentReviewPage';
 import { WithdrawalsPage } from './pages/WithdrawalsPage';
 import { subscribePaymentClaims } from './services/paymentClaims';
-import { cancelWeeklyReminder, notifyAdminOfPendingClaims, notifyMemberClaimStatus, scheduleWeeklyReminder } from './services/localNotifications';
+import { cancelWeeklyReminder, notifyAdminOfPendingClaims, notifyMemberClaimStatus, notifyMemberWithdrawalStatus, scheduleWeeklyReminder } from './services/localNotifications';
 import { loadWeeklyPledge } from './services/weeklyPledges';
+import { subscribeWithdrawals } from './services/withdrawals';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { AdminHelpInboxPage, AdminHelpRequestDetailPage, HelpRequestDetailPage, HelpRequestFormPage, HelpSupportPage } from './pages/HelpPages';
 import './styles.css';
@@ -191,6 +193,7 @@ function AppContent() {
   const { settings } = useFundSettings();
   const [introComplete, setIntroComplete] = useState(false);
   const previousStatuses = useRef<Map<string, string>>(new Map());
+  const previousWithdrawalStatuses = useRef<Map<string, string>>(new Map());
   const location = useLocation();
 
   useEffect(() => {
@@ -207,6 +210,19 @@ function AppContent() {
       });
       previousStatuses.current = next;
     }, (count) => { if (profile.role === 'admin') void notifyAdminOfPendingClaims(count).catch(() => undefined); }, () => undefined);
+  }, [profile?.uid, profile?.role]);
+
+  useEffect(() => {
+    if (profile?.role !== 'member' || !profile.uid) { previousWithdrawalStatuses.current.clear(); return; }
+    return subscribeWithdrawals(profile.uid, false, (rows) => {
+      const next = new Map<string, string>();
+      rows.forEach((row) => {
+        next.set(row.id, row.status);
+        const previous = previousWithdrawalStatuses.current.get(row.id);
+        if (previous && previous !== row.status) void notifyMemberWithdrawalStatus(row.status, row.amount).catch(() => undefined);
+      });
+      previousWithdrawalStatuses.current = next;
+    }, () => undefined);
   }, [profile?.uid, profile?.role]);
 
   useEffect(() => {
@@ -233,7 +249,7 @@ function AppContent() {
   if (loading) return <BusyState />;
   if (!authUser && !introComplete) return <IntroScreens onComplete={() => setIntroComplete(true)} />;
   const isChatRoute = location.pathname === '/chat' || location.pathname.startsWith('/chats');
-  return <><RouteTree />{!isChatRoute && <HelpBubble />}</>;
+  return <><RouteTree />{!isChatRoute && <HelpBubble />}<NotificationPrompt enabled={Boolean(authUser && profile)} /></>;
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronRight, KeyRound, LogOut, MessageCircle, ShieldCheck } from 'lucide-react';
+import { Bell, ChevronRight, KeyRound, LogOut, MessageCircle, ShieldCheck } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, useFundSettings } from '../context';
 import { changeCurrentPassword, logout } from '../services/auth';
@@ -7,7 +7,7 @@ import { AlertMessage, PageHeading, StatusBadge, useInlineConfirm } from '../com
 import { ProfilePhotoPicker } from '../components/ProfilePhoto';
 import { saveProfilePhoto } from '../services/profilePhotos';
 import { loadWeeklyPledge, saveWeeklyPledge } from '../services/weeklyPledges';
-import { cancelWeeklyReminder, ensureNotificationPermission, scheduleWeeklyReminder } from '../services/localNotifications';
+import { cancelWeeklyReminder, ensureNotificationPermission, isNotificationPreferenceEnabled, scheduleWeeklyReminder, setNotificationPreference } from '../services/localNotifications';
 import { ThemeSelector } from '../components/ThemeSelector';
 
 export function ProfilePage() {
@@ -25,6 +25,9 @@ export function ProfilePage() {
   const [reminderBusy, setReminderBusy] = useState(false);
   const [reminderError, setReminderError] = useState('');
   const [reminderMessage, setReminderMessage] = useState('');
+  const [notificationsEnabled, setNotificationsEnabled] = useState(isNotificationPreferenceEnabled());
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const [notificationMessage, setNotificationMessage] = useState('');
   const { confirm, element } = useInlineConfirm();
 
   const submit = async (event: FormEvent) => {
@@ -73,6 +76,25 @@ export function ProfilePage() {
     finally { setReminderBusy(false); }
   };
 
+  const toggleNotifications = async (enabled: boolean) => {
+    setNotificationBusy(true); setNotificationMessage('');
+    try {
+      if (enabled && !(await ensureNotificationPermission())) {
+        setNotificationsEnabled(false);
+        await setNotificationPreference(false);
+        setNotificationMessage('Notifications are not enabled on this device. FRIENDS FUND will continue working normally.');
+        return;
+      }
+      await setNotificationPreference(enabled);
+      setNotificationsEnabled(enabled);
+      setNotificationMessage(enabled ? 'Notifications enabled on this device.' : 'Notifications turned off on this device.');
+    } catch {
+      setNotificationsEnabled(false);
+      await setNotificationPreference(false);
+      setNotificationMessage('Notification settings could not be changed. The app will continue working normally.');
+    } finally { setNotificationBusy(false); }
+  };
+
   const signOut = () => confirm('Are you sure?', 'Are you sure you want to sign out of FRIENDS FUND?', () => { void logout(); }, true);
   if (!profile) return null;
 
@@ -111,6 +133,12 @@ export function ProfilePage() {
       </dl>
     </section>
 
+
+    <section className="panel profile-notification-settings">
+      <div className="panel-heading"><div><h2>Notification settings</h2><p>Control reminders and account updates on this device.</p></div><Bell color="#5ce1ff" size={18} /></div>
+      {notificationMessage && <AlertMessage kind="info">{notificationMessage}</AlertMessage>}
+      <label className="weekly-reminder-toggle"><input type="checkbox" checked={notificationsEnabled} disabled={notificationBusy} onChange={(event) => void toggleNotifications(event.target.checked)} /><span>Enable app notifications</span></label>
+    </section>
 
     {profile.role === 'member' && <section className="panel autopay-unavailable-panel">
       <div className="panel-heading"><div><h2>UPI AutoPay</h2><p>Automatic weekly ₹50 collection is not enabled.</p></div><span className="autopay-status">Not available</span></div>

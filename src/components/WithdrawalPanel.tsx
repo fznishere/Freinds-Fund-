@@ -40,7 +40,7 @@ export function WithdrawalPanel({ profile, settings }: { profile: UserProfile; s
     event.preventDefault(); setBusy(true); setError(''); setMessage('');
     try {
       if (method === 'bank' && accountNumber !== confirmAccountNumber) throw new Error('Account numbers do not match.');
-      await submitWithdrawal({ member: profile, amount: Number(amount), method, holderName, accountNumber, ifscCode, upiId });
+      await submitWithdrawal({ member: profile, amount: Number(amount), method, holderName, accountNumber, confirmAccountNumber, ifscCode, upiId });
       setAmount(''); setAccountNumber(''); setConfirmAccountNumber(''); setIfscCode(''); setUpiId('');
       setMessage('Withdrawal request submitted successfully. Waiting for Admin approval.'); await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : 'Withdrawal request could not be submitted.'); }
