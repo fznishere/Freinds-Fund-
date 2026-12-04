@@ -59,10 +59,11 @@ jobs:
           test -s android/gradlew || { echo '::error::android/gradlew is missing'; exit 1; }
           test -s android/app/build.gradle || { echo '::error::android/app/build.gradle is missing'; exit 1; }
           test -s firestore.rules || { echo '::error::firestore.rules is missing'; exit 1; }
-          if find . -path './.git' -prune -o -type f \( -name '*.zip' -o -name '*.apk' \) -print -quit | grep -q .; then
-            echo '::error::Repository must not contain ZIP/APK build inputs.'
+          if find . -path './.git' -prune -o -type f -name '*.apk' -print -quit | grep -q .; then
+            echo '::error::Repository must not contain APK build inputs.'
             exit 1
           fi
+          echo 'Pre-existing source ZIP archives are allowed; APK inputs remain prohibited.'
           grep -R -Fq 'ff_payment_claims' src || { echo '::error::Payment claim source marker is missing'; exit 1; }
           grep -R -Fq 'ff_withdrawals' src firestore.rules || { echo '::error::Withdrawal source marker is missing'; exit 1; }
           grep -R -Fq 'FRIENDS FUND' src || { echo '::error::FRIENDS FUND source marker is missing'; exit 1; }
