@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronRight, KeyRound, LogOut, MessageCircle, ShieldCheck } from 'lucide-react';
+import { ChevronRight, KeyRound, LogOut, MessageCircle, ShieldCheck, Bell } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, useFundSettings } from '../context';
 import { changeCurrentPassword, logout } from '../services/auth';
@@ -7,6 +7,7 @@ import { AlertMessage, PageHeading, StatusBadge, useInlineConfirm } from '../com
 import { ProfilePhotoPicker } from '../components/ProfilePhoto';
 import { saveProfilePhoto } from '../services/profilePhotos';
 import { loadWeeklyPledge, saveWeeklyPledge } from '../services/weeklyPledges';
+import { updateOwnFullName } from '../services/members';
 import { cancelWeeklyReminder, ensureNotificationPermission, scheduleWeeklyReminder } from '../services/localNotifications';
 import { ThemeSelector } from '../components/ThemeSelector';
 
@@ -15,6 +16,10 @@ export function ProfilePage() {
   const { authUser, profile, refreshProfile } = useAuth();
   const { settings } = useFundSettings();
   const [currentPassword, setCurrentPassword] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [nameBusy, setNameBusy] = useState(false);
+  const [nameMessage, setNameMessage] = useState('');
+  const [nameError, setNameError] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -76,6 +81,13 @@ export function ProfilePage() {
   const signOut = () => confirm('Are you sure?', 'Are you sure you want to sign out of FRIENDS FUND?', () => { void logout(); }, true);
   if (!profile) return null;
 
+  const saveName = async (event: FormEvent) => {
+    event.preventDefault(); setNameBusy(true); setNameError(''); setNameMessage('');
+    try { await updateOwnFullName(profile, fullName); await refreshProfile(); setNameMessage('Your full name has been saved.'); }
+    catch (e) { setNameError(e instanceof Error ? e.message : 'Name could not be saved.'); }
+    finally { setNameBusy(false); }
+  };
+
   const updatePhoto = async (dataUrl: string) => {
     await saveProfilePhoto(profile, dataUrl, profile);
     await refreshProfile();
@@ -100,7 +112,8 @@ export function ProfilePage() {
     </section>
 
     <section className="panel profile-details">
-      <div className="panel-heading"><div><h2>Your details</h2><p>Contact Admin to change your details.</p></div><ShieldCheck color="#5ce1ff" size={18} /></div>
+      <div className="panel-heading"><div><h2>Your details</h2><p>Update your full name; contact Admin for other details.</p></div><ShieldCheck color="#5ce1ff" size={18} /></div>
+      {profile.role === 'member' && <form className="form-stack" onSubmit={(event) => void saveName(event)}><label>Full name<input value={fullName || profile.fullName} onChange={(event) => setFullName(event.target.value)} maxLength={100} required /></label>{nameError && <AlertMessage>{nameError}</AlertMessage>}{nameMessage && <AlertMessage kind="success">{nameMessage}</AlertMessage>}<button className="button button--gold" disabled={nameBusy || (fullName || profile.fullName) === profile.fullName}>{nameBusy ? 'Saving…' : 'Save full name'}</button></form>}
       <dl className="profile-details__rows">
         <div className="profile-detail-row"><dt>Name</dt><dd>{profile.fullName}</dd></div>
         {profile.role === 'member' && <div className="profile-detail-row"><dt>Member ID</dt><dd>{profile.memberId}</dd></div>}
@@ -111,6 +124,8 @@ export function ProfilePage() {
       </dl>
     </section>
 
+
+    <button type="button" className="profile-chat-row" onClick={() => navigate('/permissions')}><span className="profile-chat-row__icon"><Bell size={19} /></span><span><strong>App permissions</strong><small>Notification permission and capability status</small></span><ChevronRight size={18} /></button>
 
     {profile.role === 'member' && <section className="panel autopay-unavailable-panel">
       <div className="panel-heading"><div><h2>UPI AutoPay</h2><p>Automatic weekly ₹50 collection is not enabled.</p></div><span className="autopay-status">Not available</span></div>

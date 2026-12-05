@@ -14,6 +14,7 @@ import { logout, refreshVerifiedUser, sendVerificationEmail } from './services/a
 import { createFirstAdmin, readBootstrapState, claimMemberProfile } from './services/members';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { FundsPage } from './pages/FundsPage';
 import { MembersPage } from './pages/MembersPage';
 import { ContributionsPage } from './pages/ContributionsPage';
 import { TransactionsPage } from './pages/TransactionsPage';
@@ -27,6 +28,8 @@ import { subscribePaymentClaims } from './services/paymentClaims';
 import { cancelWeeklyReminder, notifyAdminOfPendingClaims, notifyMemberClaimStatus, scheduleWeeklyReminder } from './services/localNotifications';
 import { loadWeeklyPledge } from './services/weeklyPledges';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { notificationCapabilities, ensureNotificationPermission } from './services/localNotifications';
+import { ShieldCheck } from 'lucide-react';
 import { AdminHelpInboxPage, AdminHelpRequestDetailPage, HelpRequestDetailPage, HelpRequestFormPage, HelpSupportPage } from './pages/HelpPages';
 import './styles.css';
 import './styles-professional.css';
@@ -126,6 +129,24 @@ function FundSettingsGate() {
   return <AppShell />;
 }
 
+function PermissionsPage() {
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const caps = notificationCapabilities();
+  const continueToApp = async () => {
+    setBusy(true); setMessage('');
+    try {
+      const granted = await ensureNotificationPermission();
+      setMessage(granted ? 'Local notifications are enabled on this device.' : 'Notification permission was not granted or local notifications are unavailable. You can change this later in Android settings.');
+    } catch { setMessage('Notifications could not be configured on this device. You can retry later in Profile → Permissions.'); }
+    localStorage.setItem('ff_permissions_seen_v1', 'yes');
+    setTimeout(() => navigate('/dashboard', { replace: true }), 450);
+    setBusy(false);
+  };
+  return <div className="auth-page page-container"><section className="auth-card"><BrandLogo /><ShieldCheck size={28} /><h1>App permissions</h1><p className="muted">FRIENDS FUND uses notifications only for local reminders and claim-status alerts on this device. You can continue without granting permission.</p><p className="muted">Local notifications: {caps.localAvailable ? 'available' : 'not available in this environment'}. Remote push: {caps.remotePushAvailable ? 'native plugin detected; backend configuration still needs verification' : 'not configured (Firebase messaging plugin/configuration is missing)'}.</p>{message && <AlertMessage kind="info">{message}</AlertMessage>}<button className="button button--gold button--full" disabled={busy} onClick={() => void continueToApp()}>{busy ? 'Checking…' : 'Continue'}</button></section><Footer /></div>;
+}
+
 function RouteTree() {
   const { authUser, profile } = useAuth();
   const navigate = useNavigate();
@@ -143,6 +164,8 @@ function RouteTree() {
     return () => { void listener.then((handle) => handle.remove()); };
   }, [navigate, location.pathname]);
   useEffect(() => {
+    if (authUser && profile && !localStorage.getItem('ff_permissions_seen_v1') && location.pathname !== '/permissions') navigate('/permissions', { replace: true });
+    if (authUser && profile && location.pathname === '/permissions') return;
     if (authUser && profile && window.location.hash === '#/') window.location.hash = '#/dashboard';
     if (authUser && !authUser.emailVerified && window.location.hash === '#/') window.location.hash = '#/verify';
   }, [authUser, profile]);
@@ -152,6 +175,7 @@ function RouteTree() {
     <Route path="/verify" element={<VerificationPage />} />
     <Route path="/claim" element={<ClaimPage />} />
     <Route path="/help" element={<HelpSupportPage />} />
+    <Route path="/permissions" element={<PermissionsPage />} />
     <Route element={<RequireSignedIn />}><Route element={<RequireProfile />}><Route element={<FundSettingsGate />}>
       <Route path="/dashboard" element={<DashboardPage />} />
       <Route path="/members" element={<MembersPage />} />
@@ -160,10 +184,12 @@ function RouteTree() {
       <Route path="/loans" element={<LoansPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/profile" element={<ProfilePage />} />
+      <Route path="/permissions" element={<PermissionsPage />} />
       <Route path="/chat" element={<MemberChatPage />} />
       <Route path="/chats" element={<AdminChatsPage />} />
       <Route path="/chats/:memberUid" element={<AdminChatThreadPage />} />
       <Route path="/pay" element={<MemberPaymentPage />} />
+      <Route path="/funds" element={<FundsPage />} />
       <Route path="/upi-review" element={<AdminPaymentReviewPage />} />
       <Route path="/help/new/:topic" element={<HelpRequestFormPage />} />
       <Route path="/help/requests/:id" element={<HelpRequestDetailPage />} />

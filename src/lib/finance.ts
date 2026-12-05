@@ -16,7 +16,7 @@ export function calculatePenalty(
 
 export function signedLedgerAmount(type: CashType, amount: number): number {
   const value = Number.isFinite(amount) ? Math.abs(amount) : 0;
-  if (type === 'loan_given') return -value;
+  if (type === 'loan_given' || type === 'withdrawal') return -value;
   if (type === 'reversal') return -value;
   return value;
 }
@@ -47,4 +47,19 @@ export function deadlineStatus(dueAt: Date, now = new Date()): { daysLeft: numbe
   endOfDueDay.setHours(23, 59, 59, 999);
   const overdue = now.getTime() > endOfDueDay.getTime();
   return { daysLeft: overdue ? -Math.max(1, Math.abs(dayDelta)) : dayDelta, overdue };
+}
+
+export function calculateMemberWithdrawableBalance(
+  transactions: Array<{ type: CashType; amount: number }>,
+  withdrawals: Array<{ amount: number; status: 'pending' | 'approved' | 'rejected' }>,
+  loans: Array<{ status: string; remainingAmount?: number; amount: number }>,
+): number {
+  const ledgerAvailable = transactions.reduce((sum, row) => {
+    if (!Number.isFinite(row.amount)) return sum;
+    if (row.type === 'loan_given' || row.type === 'reversal' || row.type === 'withdrawal') return sum - Math.abs(row.amount);
+    return sum + Math.abs(row.amount);
+  }, 0);
+  const pendingReservations = withdrawals.filter((row) => row.status === 'pending').reduce((sum, row) => sum + Math.max(0, Number(row.amount) || 0), 0);
+  const outstandingLoans = loans.filter((loan) => loan.status === 'active').reduce((sum, loan) => sum + Math.max(0, Number(loan.remainingAmount ?? loan.amount) || 0), 0);
+  return Math.max(0, ledgerAvailable - pendingReservations - outstandingLoans);
 }

@@ -84,7 +84,7 @@ export function DashboardPage() {
 
   if (busy) return <BusyState label="Gathering the latest fund records…" />;
   return <>
-    <PageHeading title={isAdmin ? 'Fund overview' : `Hello, ${profile?.fullName.split(' ')[0]}`} subtitle={isAdmin ? 'A clear view of payments confirmed by the Admin.' : 'Your contributions, loan status and recent activity.'} action={<Link to="/transactions" className="button button--quiet button--small">History</Link>} />
+    <PageHeading title={isAdmin ? 'Fund overview' : `Hello, ${(profile?.fullName.trim() || profile?.email.split('@')[0] || 'Member')}`} subtitle={isAdmin ? 'A clear view of payments confirmed by the Admin.' : 'Your contributions, loan status and recent activity.'} action={<Link to="/transactions" className="button button--quiet button--small">History</Link>} />
     <div className="cash-disclosure cash-disclosure--panel">This app does not process payments. Members pay the Admin directly (cash or UPI) and the app only records what the Admin confirms.</div>
     {error && <AlertMessage>{error}</AlertMessage>}
     {isAdmin ? <>

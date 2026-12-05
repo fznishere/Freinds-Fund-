@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { CircleHelp, Home, Landmark, ListChecks, MessageCircle, Settings as SettingsIcon, Users } from 'lucide-react';
+import { CircleHelp, Home, Landmark, ListChecks, MessageCircle, Settings as SettingsIcon, Users, Wallet } from 'lucide-react';
 import { APP_CONFIG } from './constants/config';
 import { useAuth } from './context';
 import { EXTERNAL_LINKS, openExternalLink } from './services/externalLinks';
@@ -81,6 +81,7 @@ const navItems = [
   { to: '/transactions', label: 'History', Icon: Landmark },
   { to: '/loans', label: 'Loans', Icon: CircleHelp },
   { to: '/settings', label: 'Settings', Icon: SettingsIcon, adminOnly: true },
+  { to: '/funds', label: 'Funds', Icon: Wallet },
 ];
 
 export function AppShell() {
@@ -94,7 +95,7 @@ export function AppShell() {
   }, [profile?.role]);
   const mobileItems = profile?.role === 'admin'
     ? [navItems[0], navItems[1], navItems[2], navItems[4], navItems[5]]
-    : [navItems[0], navItems[2], navItems[3], navItems[4], { to: '/profile', label: 'Profile', Icon: Users }];
+    : [navItems[0], navItems[6], navItems[2], navItems[3], { to: '/profile', label: 'Profile', Icon: Users }];
   return <div className={`app-frame${isChatRoute ? ' app-frame--chat' : ''}`}>
     <header className="topbar">
       <Link to="/dashboard" className="topbar-brand topbar-brand--text-only" aria-label="FRIENDS FUND home"><span className="topbar-brand__name">FRIENDS <b>FUND</b></span></Link>

@@ -3,7 +3,7 @@ import type { FundSettings } from './constants/config';
 
 export type UserRole = 'admin' | 'member';
 export type MemberStatus = 'active' | 'inactive';
-export type CashType = 'weekly' | 'repayment' | 'penalty' | 'loan_given' | 'reversal';
+export type CashType = 'weekly' | 'repayment' | 'penalty' | 'loan_given' | 'reversal' | 'withdrawal';
 export type LoanStatus = 'pending_witnesses' | 'active' | 'rejected' | 'closed';
 export type PaymentPurpose = 'weekly' | 'loan' | 'penalty';
 export type PaymentClaimStatus = 'pending' | 'approved' | 'rejected';
@@ -41,6 +41,7 @@ export interface LedgerTransaction {
   createdAt?: Timestamp;
   method?: 'cash' | 'upi';
   utr?: string;
+  withdrawalRequestId?: string;
 }
 
 export interface ContributionRecord {
@@ -201,4 +202,11 @@ export interface WeeklyPledge {
   amount: number;
   acceptedAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export type WithdrawalStatus = 'pending' | 'approved' | 'rejected';
+export interface WithdrawalRequest {
+  id: string; memberUid: string; memberEmail: string; memberId: string; memberName: string; amount: number;
+  payoutMethod: 'upi' | 'bank'; payoutName: string; payoutAddress: string; reason: string; status: WithdrawalStatus;
+  createdAt?: Timestamp; reviewedAt?: Timestamp | null; reviewedBy: string; payoutReference: string; rejectReason: string;
 }

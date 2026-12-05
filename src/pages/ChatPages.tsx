@@ -30,7 +30,7 @@ function AttachmentPreview({ file }: { file: File }) {
   </div>;
 }
 
-function MessageAttachment({ attachment, memberUid }: { attachment: NonNullable<ChatMessage['attachment']>; memberUid: string }) {
+function MessageAttachment({ attachment, memberUid, onViewImage }: { attachment: NonNullable<ChatMessage['attachment']>; memberUid: string; onViewImage: (url: string, name: string) => void }) {
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -44,7 +44,7 @@ function MessageAttachment({ attachment, memberUid }: { attachment: NonNullable<
   };
   if (error) return <div className="chat-file-card chat-file-card--error"><AlertCircle size={17} /><span>{error}</span></div>;
   if (!url) return <button type="button" className="chat-file-card" onClick={() => void load()} disabled={loading}><FileText size={18} /><span>{loading ? 'Loading attachment…' : attachment.fileName} · Tap to open</span></button>;
-  if (attachment.contentType.startsWith('image/')) return <a className="chat-image-attachment" href={url} target="_blank" rel="noreferrer"><img src={url} alt={attachment.fileName} loading="lazy" /><span>{attachment.fileName}</span></a>;
+  if (attachment.contentType.startsWith('image/')) return <button type="button" className="chat-image-attachment" onClick={() => onViewImage(url, attachment.fileName)} aria-label={`View ${attachment.fileName} full screen`}><img src={url} alt={attachment.fileName} loading="lazy" /><span>{attachment.fileName} · Tap to view</span></button>;
   return <a className="chat-file-card" href={url} target="_blank" rel="noreferrer" download={attachment.fileName}><FileText size={20} /><span><strong>{attachment.fileName}</strong><small>{(attachment.size / 1024).toFixed(0)} KB · Open or save</small></span><Download size={17} /></a>;
 }
 
@@ -61,6 +61,7 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
   const [uploadProgress, setUploadProgress] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [imageViewer, setImageViewer] = useState<{ url: string; name: string } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   const documentRef = useRef<HTMLInputElement>(null);
@@ -82,6 +83,20 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages.length]);
 
+  const normalizeImageOrientation = async (candidate: File): Promise<File> => {
+    if (!candidate.type.startsWith('image/') || typeof createImageBitmap !== 'function') return candidate;
+    try {
+      const bitmap = await createImageBitmap(candidate, { imageOrientation: 'from-image' });
+      const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+      const context = canvas.getContext('2d'); if (!context) { bitmap.close(); return candidate; }
+      context.drawImage(bitmap, 0, 0); bitmap.close();
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (!blob) return candidate;
+      const base = candidate.name.replace(/\.[^.]+$/, '') || 'image';
+      return new File([blob], `${base}.jpg`, { type: 'image/jpeg', lastModified: candidate.lastModified });
+    } catch { return candidate; }
+  };
+
   const validateFile = (candidate: File) => {
     const allowed = ['image/jpeg','image/png','application/pdf','text/plain','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
     if (!allowed.includes(candidate.type)) { setError('Supported attachments: JPG, PNG, PDF, TXT, DOC and DOCX.'); return false; }
@@ -93,7 +108,10 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
     const selected = event.target.files?.[0];
     event.target.value = '';
     if (!selected) return;
-    validateFile(selected);
+    if (selected.type.startsWith('image/')) {
+      setBusy(true); setError('');
+      void normalizeImageOrientation(selected).then((image) => validateFile(image)).finally(() => setBusy(false));
+    } else validateFile(selected);
   };
 
   const takePhoto = async () => {
@@ -139,9 +157,10 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
       {!messages.length && <EmptyState title="No messages yet" note="Send a private message to start the conversation." icon={<MessageCircle size={20} />} />}
       {messages.map((message) => {
         const own = message.senderUid === profile?.uid;
-        return <article key={message.id} className={`chat-message${own ? ' chat-message--own' : ''}`}><span className="chat-message__sender">{own ? 'You' : adminMode ? 'Member' : 'Admin'}</span>{message.text && <p>{message.text}</p>}{message.attachment && <MessageAttachment attachment={message.attachment} memberUid={memberUid} />}<time>{formatMessageTime(message.createdAt)}</time></article>;
+        return <article key={message.id} className={`chat-message${own ? ' chat-message--own' : ''}`}><span className="chat-message__sender">{own ? 'You' : adminMode ? 'Member' : 'Admin'}</span>{message.text && <p>{message.text}</p>}{message.attachment && <MessageAttachment attachment={message.attachment} memberUid={memberUid} onViewImage={(url, name) => setImageViewer({ url, name })} />}<time>{formatMessageTime(message.createdAt)}</time></article>;
       })}<div ref={endRef} />
     </div>
+    {imageViewer && <div className="chat-image-viewer" role="dialog" aria-modal="true" aria-label={imageViewer.name} onClick={() => setImageViewer(null)}><button type="button" className="chat-image-viewer__close" aria-label="Close image" onClick={() => setImageViewer(null)}><X size={22} /></button><img src={imageViewer.url} alt={imageViewer.name} onClick={(event) => event.stopPropagation()} /><span>{imageViewer.name}</span></div>}
     <form className="chat-composer" onSubmit={(event) => void send(event)}>
       {file && <div className="chat-selected-file"><AttachmentPreview file={file} /><button type="button" aria-label="Remove attachment" disabled={busy} onClick={() => setFile(null)}><X size={17} /></button></div>}
       {emojiOpen && <div className="chat-emoji-picker" aria-label="Emoji picker">{EMOJIS.map((emoji) => <button type="button" key={emoji} onClick={() => setText((current) => `${current}${emoji}`)}>{emoji}</button>)}</div>}

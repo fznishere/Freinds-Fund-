@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { calculateFundBalance, calculatePenalty, deadlineStatus, indianWeekKey } from '../src/lib/finance';
+import { calculateFundBalance, calculateMemberWithdrawableBalance, calculatePenalty, deadlineStatus, indianWeekKey } from '../src/lib/finance';
 import { validateAmount, validateLoanInput, validateMemberInput, validateSettingsUpdate } from '../src/lib/validation';
 import { APP_CONFIG, formatINR } from '../src/constants/config';
 import { validateUtr } from '../src/lib/upi';
 import { MAX_HELP_DATA_URL_CHARS, MAX_HELP_FILE_BYTES, MAX_HELP_FILES, MAX_HELP_PHOTOS, MAX_HELP_PHOTO_BYTES, validateHelpAttachment, validateHelpAttachments, type HelpAttachment } from '../src/lib/help';
+import { ensureNotificationPermission, notificationCapabilities, scheduleWeeklyReminder } from '../src/services/localNotifications';
 
 const defaults = APP_CONFIG.defaultSettings;
 
@@ -25,6 +26,22 @@ describe('ledger math', () => {
       { type: 'reversal', amount: defaults.PENALTY_STEP },
     ]);
     expect(result).toBe(defaults.WEEKLY_CONTRIBUTION * 2 + defaults.PENALTY_FIRST - defaults.MAX_LOAN - defaults.PENALTY_STEP);
+  });
+});
+
+describe('member withdrawal eligibility', () => {
+  it('subtracts active loan principal and pending requests from verified member ledger inflows', () => {
+    const balance = calculateMemberWithdrawableBalance([
+      { type: 'weekly', amount: 500 }, { type: 'repayment', amount: 100 },
+      { type: 'loan_given', amount: 200 }, { type: 'withdrawal', amount: 50 },
+    ], [{ amount: 75, status: 'pending' }, { amount: 20, status: 'rejected' }], [
+      { status: 'active', amount: 120, remainingAmount: 80 }, { status: 'closed', amount: 30 },
+    ]);
+    expect(balance).toBe(195);
+  });
+  it('never exposes a negative balance and does not subtract approved requests twice', () => {
+    expect(calculateMemberWithdrawableBalance([{ type: 'weekly', amount: 100 }], [{ amount: 80, status: 'approved' }], [{ status: 'active', amount: 200 }])).toBe(0);
+    expect(calculateMemberWithdrawableBalance([{ type: 'weekly', amount: 100 }], [], [])).toBe(100);
   });
 });
 
@@ -71,5 +88,19 @@ describe('UPI and Help attachment validation', () => {
     expect(validateHelpAttachments(Array.from({ length: MAX_HELP_FILES }, file))).toBeNull();
     expect(validateHelpAttachments(Array.from({ length: MAX_HELP_FILES + 1 }, file))).toContain('1 file');
     expect(validateHelpAttachments([photo(MAX_HELP_PHOTO_BYTES + 1)])).toContain('350 KB');
+  });
+});
+
+describe('notification permission safety', () => {
+  it('does not claim local or remote notification capability in an unconfigured browser environment', async () => {
+    const capabilities = notificationCapabilities();
+    expect(capabilities.native).toBe(false);
+    expect(capabilities.localAvailable).toBe(false);
+    expect(capabilities.remotePushAvailable).toBe(false);
+    await expect(ensureNotificationPermission()).resolves.toBe(false);
+  });
+
+  it('returns a clear error instead of crashing when local permission is unavailable', async () => {
+    await expect(scheduleWeeklyReminder(1, 9, 0, 500)).rejects.toThrow('Notifications are unavailable or permission was not granted');
   });
 });

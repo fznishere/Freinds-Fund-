@@ -279,3 +279,15 @@ input:focus, textarea:focus, select:focus {
   .topbar-brand--text-only .topbar-brand__name { font-size: clamp(24px, 8vw, 31px) !important; letter-spacing: .3px !important; }
   .topbar-actions { gap: 14px !important; }
 }
+
+/* Private chat interaction polish */
+.chat-conversation { display: flex; flex-direction: column; min-height: 0; }
+.chat-messages { flex: 1 1 auto; min-height: 180px; overscroll-behavior: contain; }
+.chat-composer { flex: 0 0 auto; padding: 10px; }
+.chat-image-attachment { display: block; width: min(100%, 310px); overflow: hidden; padding: 0; border: 0; border-radius: 12px; color: inherit; background: transparent; text-align: left; }
+.chat-image-attachment img { display: block; width: 100%; max-height: 300px; object-fit: cover; border-radius: 12px; }
+.chat-image-attachment span { display: block; padding: 5px 7px; color: #d8e9ff; font-size: 11px; }
+.chat-image-viewer { position: fixed; z-index: 100; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: max(20px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom)); background: rgba(0, 0, 0, .96); }
+.chat-image-viewer img { max-width: 100%; max-height: 88vh; object-fit: contain; }
+.chat-image-viewer span { color: white; font-size: 13px; }
+.chat-image-viewer__close { position: absolute; top: max(12px, env(safe-area-inset-top)); right: 12px; display: grid; width: 44px; height: 44px; place-items: center; border: 1px solid #ffffff44; border-radius: 50%; color: white; background: #111b; }
