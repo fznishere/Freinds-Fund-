@@ -30,17 +30,25 @@ describe('ledger math', () => {
 });
 
 describe('member withdrawal eligibility', () => {
-  it('subtracts active loan principal and pending requests from verified member ledger inflows', () => {
+  it('uses weekly savings and subtracts reversals, withdrawals, pending requests, and active loans', () => {
     const balance = calculateMemberWithdrawableBalance([
       { type: 'weekly', amount: 500 }, { type: 'repayment', amount: 100 },
-      { type: 'loan_given', amount: 200 }, { type: 'withdrawal', amount: 50 },
+      { type: 'loan_given', amount: 200 }, { type: 'penalty', amount: 25 },
+      { type: 'withdrawal', amount: 50 }, { type: 'reversal', amount: 25 },
     ], [{ amount: 75, status: 'pending' }, { amount: 20, status: 'rejected' }], [
       { status: 'active', amount: 120, remainingAmount: 80 }, { status: 'closed', amount: 30 },
     ]);
-    expect(balance).toBe(195);
+    expect(balance).toBe(270);
+  });
+  it('does not count loan disbursements, repayments, or penalties as withdrawable savings', () => {
+    expect(calculateMemberWithdrawableBalance([
+      { type: 'weekly', amount: 1000 }, { type: 'loan_given', amount: 500 },
+      { type: 'repayment', amount: 100 }, { type: 'penalty', amount: 75 },
+    ], [], [{ status: 'active', amount: 500, remainingAmount: 400 }])).toBe(600);
   });
   it('never exposes a negative balance and does not subtract approved requests twice', () => {
     expect(calculateMemberWithdrawableBalance([{ type: 'weekly', amount: 100 }], [{ amount: 80, status: 'approved' }], [{ status: 'active', amount: 200 }])).toBe(0);
+    expect(calculateMemberWithdrawableBalance([{ type: 'weekly', amount: 500 }, { type: 'withdrawal', amount: 50 }], [{ amount: 50, status: 'approved' }], [])).toBe(450);
     expect(calculateMemberWithdrawableBalance([{ type: 'weekly', amount: 100 }], [], [])).toBe(100);
   });
 });
