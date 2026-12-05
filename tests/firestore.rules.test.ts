@@ -570,4 +570,46 @@ describe('Firestore security rules', () => {
       status: 'resolved', resolvedAt: Timestamp.now(), resolvedBy: 'admin@example.com',
     }));
   });
+
+  it('isolates withdrawals and enforces atomic reservation, approval, and payout completion', async () => {
+    await seedCommon();
+    const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
+    const otherDb = testEnv.authenticatedContext('other-uid', { email: 'other@example.com', email_verified: true }).firestore();
+    const adminDb = testEnv.authenticatedContext('admin-uid', { email: 'admin@example.com', email_verified: true }).firestore();
+    const settingRef = doc(adminDb, COLLECTIONS.withdrawalSettings, 'member-uid');
+    await assertSucceeds(setDoc(settingRef, {
+      memberUid: 'member-uid', memberEmail: 'member@example.com', memberId: 'FF-MEMBER',
+      availableBalance: 100, reservedBalance: 0, updatedAt: Timestamp.now(), updatedBy: 'admin@example.com',
+    }));
+    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.withdrawalSettings, 'member-uid')));
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.withdrawalSettings, 'member-uid')));
+    await assertFails(updateDoc(doc(memberDb, COLLECTIONS.withdrawalSettings, 'member-uid'), { availableBalance: 1000 }));
+
+    const requestId = 'withdrawal-request-1';
+    const request = {
+      memberUid: 'member-uid', memberEmail: 'member@example.com', memberName: 'member', memberId: 'FF-MEMBER',
+      amount: 60, method: 'bank', holderName: 'Member', accountNumber: '1234567890', ifsc: 'HDFC0123456',
+      status: 'pending', reservedAmount: 60, createdAt: Timestamp.now(), reviewedBy: '', reviewedAt: null,
+      rejectionReason: '', paidAt: null, paidBy: '',
+    };
+    const submit = writeBatch(memberDb);
+    submit.update(doc(memberDb, COLLECTIONS.withdrawalSettings, 'member-uid'), { reservedBalance: 60, updatedAt: Timestamp.now() });
+    submit.set(doc(memberDb, COLLECTIONS.withdrawalRequests, requestId), request);
+    await assertSucceeds(submit.commit());
+    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.withdrawalRequests, requestId)));
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.withdrawalRequests, requestId)));
+    await assertFails(updateDoc(doc(memberDb, COLLECTIONS.withdrawalRequests, requestId), { status: 'approved' }));
+
+    const approve = writeBatch(adminDb);
+    approve.update(doc(adminDb, COLLECTIONS.withdrawalSettings, 'member-uid'), { availableBalance: 40, reservedBalance: 0, updatedAt: Timestamp.now(), updatedBy: 'admin@example.com' });
+    approve.update(doc(adminDb, COLLECTIONS.withdrawalRequests, requestId), { status: 'approved', reviewedBy: 'admin@example.com', reviewedAt: Timestamp.now(), rejectionReason: '' });
+    approve.set(doc(adminDb, COLLECTIONS.withdrawalTransactions, requestId), {
+      requestId, memberUid: 'member-uid', memberEmail: 'member@example.com', amount: 60, method: 'bank',
+      approvedBy: 'admin@example.com', approvedAt: Timestamp.now(), createdAt: Timestamp.now(),
+    });
+    await assertSucceeds(approve.commit());
+    await assertFails(updateDoc(doc(adminDb, COLLECTIONS.withdrawalRequests, requestId), { status: 'approved', reviewedBy: 'admin@example.com', reviewedAt: Timestamp.now(), rejectionReason: '' }));
+    await assertSucceeds(updateDoc(doc(adminDb, COLLECTIONS.withdrawalRequests, requestId), { status: 'paid', paidAt: Timestamp.now(), paidBy: 'admin@example.com' }));
+    await assertFails(updateDoc(doc(memberDb, COLLECTIONS.withdrawalRequests, requestId), { status: 'rejected' }));
+  });
 });
