@@ -15,6 +15,7 @@ import type { LoanRecord, MemberDirectoryEntry, UserProfile } from '../types';
 import { validateLoanInput } from '../lib/validation';
 import { addAuditToTransaction } from './audit';
 import { requireDb } from '../firebase';
+import { createNotificationEventRef, queueEventInTransaction } from './notificationEvents';
 
 const db = () => requireDb();
 const fromDoc = (id: string, data: Record<string, unknown>): LoanRecord => ({ id, ...data }) as LoanRecord;
@@ -103,6 +104,7 @@ export async function decideAsWitness(loan: LoanRecord, witnessUid: string, witn
   const ref = doc(db(), COLLECTIONS.loans, loan.id);
   const lockRef = doc(db(), COLLECTIONS.loanLocks, loan.borrowerUid ?? loan.borrowerEmail ?? '');
   const lockLegacyRef = loan.borrowerEmail ? doc(db(), COLLECTIONS.loanLocks, loan.borrowerEmail) : lockRef;
+  const eventRef = createNotificationEventRef(db());
   await runTransaction(db(), async (transaction) => {
     const snap = await transaction.get(ref);
     if (!snap.exists()) throw new Error('Loan request was not found.');
@@ -114,7 +116,19 @@ export async function decideAsWitness(loan: LoanRecord, witnessUid: string, witn
       || Object.values(decisions).includes('rejected')) {
       throw new Error('Your witness decision has already been recorded or this request has closed.');
     }
-    transaction.update(ref, { witnessDecisions: { ...decisions, [witnessKey]: decision } });
+    const nextDecisions = { ...decisions, [witnessKey]: decision };
+    transaction.update(ref, { witnessDecisions: nextDecisions });
+    const allKeys = (useUid ? (data.witnessUids ?? []) : (data.witnessEmails ?? [])) as string[];
+    const finalStatus = Object.values(nextDecisions).includes('rejected') ? 'rejected'
+      : allKeys.length > 0 && allKeys.every((key) => nextDecisions[key] === 'approved') ? 'approved' : 'pending_witnesses';
+    const borrowerUid = String(data.borrowerUid ?? '');
+    if (finalStatus !== 'pending_witnesses' && borrowerUid) queueEventInTransaction(transaction, eventRef, {
+      type: finalStatus === 'approved' ? 'loan_approved' : 'loan_rejected',
+      title: finalStatus === 'approved' ? 'Loan request approved' : 'Loan request rejected',
+      body: finalStatus === 'approved' ? 'All required witnesses approved your loan request.' : 'A required witness rejected your loan request.',
+      route: '/loans', recipientRole: 'member', recipientUid: borrowerUid,
+      sourcePath: `ff_loans/${loan.id}`, sourceId: loan.id,
+    });
     const activeLock = lock.exists() ? lock : legacyLock;
     const activeRef = lock.exists() ? lockRef : lockLegacyRef;
     if (decision === 'rejected' && activeLock.exists() && activeLock.data().loanId === loan.id) transaction.delete(activeRef);

@@ -222,29 +222,40 @@ describe('Firestore security rules', () => {
     await assertFails(getDoc(doc(otherDb, COLLECTIONS.chats, 'member-uid', 'messages', 'member-message')));
     await assertFails(updateDoc(memberMessage, { text: 'Edited' }));
 
-    const fileMessage = doc(memberDb, COLLECTIONS.chats, 'member-uid', 'messages', 'member-file-message');
-    const fileBatch = writeBatch(memberDb);
-    fileBatch.update(threadRef, {
-      lastMessage: '📎 receipt.pdf', lastAt: Timestamp.now(), lastMessageId: 'member-file-message', adminUnread: 2,
+    const imageMessage = doc(memberDb, COLLECTIONS.chats, 'member-uid', 'messages', 'member-image-message');
+    const imageBatch = writeBatch(memberDb);
+    imageBatch.update(threadRef, {
+      lastMessage: '📷 Image', lastAt: Timestamp.now(), lastMessageId: 'member-image-message', adminUnread: 2,
     });
-    fileBatch.set(fileMessage, {
-      senderUid: 'member-uid', senderRole: 'member', text: '📎 receipt.pdf', createdAt: Timestamp.now(),
-      attachment: {
-        fileName: 'receipt.pdf', contentType: 'application/pdf', size: 10 * 1024 * 1024,
-        storagePath: 'ff_chat_attachments/member-uid/member-file-message/receipt.pdf',
-      },
+    imageBatch.set(imageMessage, {
+      senderUid: 'member-uid', senderRole: 'member', text: '📷 Image', createdAt: Timestamp.now(),
+      type: 'image', imageData: 'data:image/jpeg;base64,Zm9v', width: 1280, height: 720,
     });
-    await assertSucceeds(fileBatch.commit());
-    const oversizedMessage = doc(memberDb, COLLECTIONS.chats, 'member-uid', 'messages', 'oversized-file-message');
+    await assertSucceeds(imageBatch.commit());
+    await assertSucceeds(getDoc(doc(adminDb, COLLECTIONS.chats, 'member-uid', 'messages', 'member-image-message')));
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.chats, 'member-uid', 'messages', 'member-image-message')));
+    await assertFails(setDoc(doc(memberDb, COLLECTIONS.chats, 'member-uid', 'messages', 'oversized-data-image'), {
+      senderUid: 'member-uid', senderRole: 'member', text: '📷 Image', createdAt: Timestamp.now(),
+      type: 'image', imageData: 'data:image/jpeg;base64,Zm9v', width: 1281, height: 720,
+    }));
+    const documentMessage = doc(memberDb, COLLECTIONS.chats, 'member-uid', 'messages', 'document-message');
+    const documentBatch = writeBatch(memberDb);
+    documentBatch.update(threadRef, { lastMessage: 'receipt.pdf', lastAt: Timestamp.now(), lastMessageId: 'document-message', adminUnread: 3 });
+    documentBatch.set(documentMessage, {
+      senderUid: 'member-uid', senderRole: 'member', text: 'receipt.pdf', createdAt: Timestamp.now(),
+      attachment: { fileName: 'receipt.pdf', contentType: 'application/pdf', size: 1000, storagePath: 'ff_chat_attachments/member-uid/document-message/receipt.pdf' },
+    });
+    await assertFails(documentBatch.commit());
+    const oversizedMessage = doc(memberDb, COLLECTIONS.chats, 'member-uid', 'messages', 'oversized-image-message');
     const oversizedBatch = writeBatch(memberDb);
     oversizedBatch.update(threadRef, {
-      lastMessage: '📎 oversized.pdf', lastAt: Timestamp.now(), lastMessageId: 'oversized-file-message', adminUnread: 3,
+      lastMessage: '📷 oversized.jpg', lastAt: Timestamp.now(), lastMessageId: 'oversized-image-message', adminUnread: 3,
     });
     oversizedBatch.set(oversizedMessage, {
-      senderUid: 'member-uid', senderRole: 'member', text: '📎 oversized.pdf', createdAt: Timestamp.now(),
+      senderUid: 'member-uid', senderRole: 'member', text: '📷 oversized.jpg', createdAt: Timestamp.now(),
       attachment: {
-        fileName: 'oversized.pdf', contentType: 'application/pdf', size: 10 * 1024 * 1024 + 1,
-        storagePath: 'ff_chat_attachments/member-uid/oversized-file-message/oversized.pdf',
+        fileName: 'oversized.jpg', contentType: 'image/jpeg', size: 1024 * 1024 + 1,
+        storagePath: 'ff_chat_attachments/member-uid/oversized-image-message/oversized.jpg',
       },
     });
     await assertFails(oversizedBatch.commit());
@@ -321,6 +332,18 @@ describe('Firestore security rules', () => {
     await assertFails(updateDoc(lockRef, { reversalTransactionId: 'replacement' }));
   });
 
+  it('allows active users to read admin weekly reminders and only Admin to write them', async () => {
+    await seedCommon();
+    const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
+    const adminDb = testEnv.authenticatedContext('admin-uid', { email: 'admin@example.com', email_verified: true }).firestore();
+    const reminder = { enabled: true, intervalHours: 3, startHour: 9, endHour: 21, weekday: 1, skipPaid: false, updatedAt: Timestamp.now() };
+    const ref = doc(adminDb, COLLECTIONS.settings, 'reminders');
+    await assertSucceeds(setDoc(ref, reminder));
+    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.settings, 'reminders')));
+    await assertFails(updateDoc(doc(memberDb, COLLECTIONS.settings, 'reminders'), { enabled: false }));
+    await assertFails(setDoc(doc(adminDb, COLLECTIONS.settings, 'reminders'), { ...reminder, intervalHours: 2 }));
+  });
+
   it('allows members to manage only their own weekly reminder consent and lets Admin read all', async () => {
     await seedCommon();
     const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
@@ -339,12 +362,57 @@ describe('Firestore security rules', () => {
     await assertSucceeds(getDocs(collection(adminDb, COLLECTIONS.weeklyPledges)));
   });
 
-  it('enforces one pending UPI claim per weekly target and a unique 12-digit UTR', async () => {
+  it('accepts repeat 12-digit UTRs while locking only a pending member payment target', async () => {
     await seedCommon();
     const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
     const otherDb = testEnv.authenticatedContext('other-uid', { email: 'other@example.com', email_verified: true }).firestore();
     const utr = '123456789012';
-    const weekKey = '2026-11-23';
+    const makeClaim = (weekKey: string, utrValue = utr) => ({
+      memberUid: 'member-uid', memberName: 'member', memberEmail: 'member@example.com', memberId: 'FF-MEMBER',
+      purpose: 'weekly', weekKey, loanId: '', penaltyId: '', targetKey: `weekly__${weekKey}`,
+      targetLockId: `target__member-uid__weekly__${weekKey}`, amount: APP_CONFIG.defaultSettings.WEEKLY_CONTRIBUTION,
+      utr: utrValue, paidDate: '', status: 'pending', createdAt: Timestamp.now(), reviewedBy: '', reviewedAt: null, rejectReason: '',
+    });
+    const firstId = 'claimAlpha1234567890';
+    const secondId = 'claimBeta12345678901';
+    const first = makeClaim('2026-11-23');
+    const firstBatch = writeBatch(memberDb);
+    firstBatch.set(doc(memberDb, COLLECTIONS.paymentClaims, firstId), first);
+    firstBatch.set(doc(memberDb, COLLECTIONS.utrLocks, first.targetLockId), { kind: 'target', claimId: firstId, memberUid: 'member-uid', purpose: 'weekly', targetKey: first.targetKey, utr, createdAt: Timestamp.now() });
+    await assertSucceeds(firstBatch.commit());
+    await assertFails(updateDoc(doc(memberDb, COLLECTIONS.paymentClaims, firstId), { status: 'approved', reviewedBy: 'member@example.com', reviewedAt: Timestamp.now(), rejectReason: '' }));
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.paymentClaims, firstId)));
+    await assertFails(getDocs(collection(otherDb, COLLECTIONS.paymentClaims)));
+
+    const pendingDuplicate = makeClaim('2026-11-23');
+    const blockedBatch = writeBatch(memberDb);
+    blockedBatch.set(doc(memberDb, COLLECTIONS.paymentClaims, secondId), pendingDuplicate);
+    blockedBatch.set(doc(memberDb, COLLECTIONS.utrLocks, pendingDuplicate.targetLockId), { kind: 'target', claimId: secondId, memberUid: 'member-uid', purpose: 'weekly', targetKey: pendingDuplicate.targetKey, utr, createdAt: Timestamp.now() });
+    await assertFails(blockedBatch.commit());
+
+    const reusedUtr = makeClaim('2026-11-30');
+    const reusedBatch = writeBatch(memberDb);
+    reusedBatch.set(doc(memberDb, COLLECTIONS.paymentClaims, secondId), reusedUtr);
+    reusedBatch.set(doc(memberDb, COLLECTIONS.utrLocks, reusedUtr.targetLockId), { kind: 'target', claimId: secondId, memberUid: 'member-uid', purpose: 'weekly', targetKey: reusedUtr.targetKey, utr, createdAt: Timestamp.now() });
+    await assertSucceeds(reusedBatch.commit());
+    const invalidTarget = 'target__member-uid__weekly__2026-12-07';
+    const invalidId = 'abcdefghijklmnopqrst';
+    const invalidClaim = makeClaim('2026-12-07', '12345678901');
+    const invalidBatch = writeBatch(memberDb);
+    invalidBatch.set(doc(memberDb, COLLECTIONS.paymentClaims, invalidId), invalidClaim);
+    invalidBatch.set(doc(memberDb, COLLECTIONS.utrLocks, invalidTarget), { kind: 'target', claimId: invalidId, memberUid: 'member-uid', purpose: 'weekly', targetKey: invalidClaim.targetKey, utr: invalidClaim.utr, createdAt: Timestamp.now() });
+    await assertFails(invalidBatch.commit());
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.chats, 'member-uid', 'messages', 'missing')));
+  });
+
+  it('accepts the exact client batch: claim + target lock + Admin notification + claim_submitted event', async () => {
+    await seedCommon();
+    const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
+    const otherDb = testEnv.authenticatedContext('other-uid', { email: 'other@example.com', email_verified: true }).firestore();
+    const adminDb = testEnv.authenticatedContext('admin-uid', { email: 'admin@example.com', email_verified: true }).firestore();
+    const weekKey = '2026-12-07';
+    const utr = '555555555555';
+    const claimId = 'realBatchClaim123456';
     const targetLockId = `target__member-uid__weekly__${weekKey}`;
     const claim = {
       memberUid: 'member-uid', memberName: 'member', memberEmail: 'member@example.com', memberId: 'FF-MEMBER',
@@ -352,31 +420,107 @@ describe('Firestore security rules', () => {
       amount: APP_CONFIG.defaultSettings.WEEKLY_CONTRIBUTION, utr, paidDate: '', status: 'pending',
       createdAt: Timestamp.now(), reviewedBy: '', reviewedAt: null, rejectReason: '',
     };
-    const batch = writeBatch(memberDb);
-    batch.set(doc(memberDb, COLLECTIONS.paymentClaims, utr), claim);
-    batch.set(doc(memberDb, COLLECTIONS.utrLocks, utr), {
-      kind: 'utr', claimId: utr, memberUid: 'member-uid', targetLockId, createdAt: Timestamp.now(),
+    const adminNotification = (id: string) => ({
+      title: 'Payment Claim Review', body: `member ne claim bheja hai. UTR: ${utr}. Please verify karein.`,
+      type: 'payment_claim_review', claimId: id, isRead: false, createdAt: Timestamp.now(),
     });
-    batch.set(doc(memberDb, COLLECTIONS.utrLocks, targetLockId), {
-      kind: 'target', claimId: utr, memberUid: 'member-uid', purpose: 'weekly', targetKey: claim.targetKey, utr, createdAt: Timestamp.now(),
-    });
-    await assertSucceeds(batch.commit());
-    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.paymentClaims, utr)));
-    await assertSucceeds(getDocs(query(collection(memberDb, COLLECTIONS.paymentClaims), where('memberUid', '==', 'member-uid'))));
-    await assertFails(getDoc(doc(otherDb, COLLECTIONS.paymentClaims, utr)));
-    await assertFails(getDocs(query(collection(otherDb, COLLECTIONS.paymentClaims), where('memberUid', '==', 'member-uid'))));
+    const claimEvent = {
+      type: 'claim_submitted', title: 'New UPI claim', body: 'member submitted a payment claim.', route: '/upi-review',
+      recipientRole: 'admin', recipientUid: '', sourcePath: `${COLLECTIONS.paymentClaims}/${claimId}`, sourceId: claimId,
+      notified: false, createdAt: Timestamp.now(),
+    };
 
-    const duplicateTarget = writeBatch(memberDb);
-    const secondUtr = '123456789013';
-    duplicateTarget.set(doc(memberDb, COLLECTIONS.paymentClaims, secondUtr), { ...claim, utr: secondUtr });
-    duplicateTarget.set(doc(memberDb, COLLECTIONS.utrLocks, secondUtr), {
-      kind: 'utr', claimId: secondUtr, memberUid: 'member-uid', targetLockId, createdAt: Timestamp.now(),
+    // A notification that points to a claim which is not part of the same write must be rejected.
+    const orphan = writeBatch(memberDb);
+    orphan.set(doc(memberDb, COLLECTIONS.adminNotifications, 'orphanNotification1'), adminNotification('neverCreatedClaim12345'));
+    await assertFails(orphan.commit());
+
+    const submit = writeBatch(memberDb);
+    submit.set(doc(memberDb, COLLECTIONS.paymentClaims, claimId), claim);
+    submit.set(doc(memberDb, COLLECTIONS.utrLocks, targetLockId), { kind: 'target', claimId, memberUid: 'member-uid', purpose: 'weekly', targetKey: claim.targetKey, utr, createdAt: Timestamp.now() });
+    submit.set(doc(memberDb, COLLECTIONS.adminNotifications, 'adminNotification123'), adminNotification(claimId));
+    submit.set(doc(memberDb, 'ff_notificationEvents', 'claimSubmittedEvent12'), claimEvent);
+    await assertSucceeds(submit.commit());
+
+    await assertSucceeds(getDoc(doc(adminDb, COLLECTIONS.adminNotifications, 'adminNotification123')));
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.adminNotifications, 'adminNotification123')));
+    await assertFails(getDoc(doc(memberDb, COLLECTIONS.adminNotifications, 'adminNotification123')));
+  });
+
+  it('runs the pending UPI claim approval ledger flow and rejected-claim retry under Firestore rules', async () => {
+    await seedCommon();
+    const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
+    const otherDb = testEnv.authenticatedContext('other-uid', { email: 'other@example.com', email_verified: true }).firestore();
+    const adminDb = testEnv.authenticatedContext('admin-uid', { email: 'admin@example.com', email_verified: true }).firestore();
+    const weekKey = '2026-11-30';
+    const utr = '777777777777';
+    const targetLockId = `target__member-uid__weekly__${weekKey}`;
+    const claimId = 'flowClaim12345678901';
+    const claimRef = doc(memberDb, COLLECTIONS.paymentClaims, claimId);
+    const targetRef = doc(memberDb, COLLECTIONS.utrLocks, targetLockId);
+    const baseClaim = {
+      memberUid: 'member-uid', memberName: 'member', memberEmail: 'member@example.com', memberId: 'FF-MEMBER',
+      purpose: 'weekly', weekKey, loanId: '', penaltyId: '', targetKey: `weekly__${weekKey}`, targetLockId,
+      amount: APP_CONFIG.defaultSettings.WEEKLY_CONTRIBUTION, utr, paidDate: '', status: 'pending',
+      createdAt: Timestamp.now(), reviewedBy: '', reviewedAt: null, rejectReason: '',
+    };
+    const submit = writeBatch(memberDb);
+    submit.set(claimRef, baseClaim);
+    submit.set(targetRef, { kind: 'target', claimId, memberUid: 'member-uid', purpose: 'weekly', targetKey: baseClaim.targetKey, utr, createdAt: Timestamp.now() });
+    await assertSucceeds(submit.commit());
+    await assertSucceeds(getDoc(doc(adminDb, COLLECTIONS.paymentClaims, claimId)));
+    await assertFails(updateDoc(claimRef, { status: 'approved', reviewedBy: 'member@example.com', reviewedAt: Timestamp.now(), rejectReason: '' }));
+
+    const ledgerId = `upi__${claimId}`;
+    const contributionId = `FF-MEMBER__${weekKey}`;
+    const approve = writeBatch(adminDb);
+    approve.update(doc(adminDb, COLLECTIONS.paymentClaims, claimId), { status: 'approved', reviewedBy: 'admin@example.com', reviewedAt: Timestamp.now(), rejectReason: '' });
+    approve.set(doc(adminDb, COLLECTIONS.transactions, ledgerId), {
+      memberEmail: 'member@example.com', memberId: 'FF-MEMBER', memberName: 'member', type: 'weekly',
+      amount: APP_CONFIG.defaultSettings.WEEKLY_CONTRIBUTION, date: '2026-12-01', weekKey,
+      note: `UPI UTR ${utr}`, reason: '', loanId: '', deadlineKey: '', createdAt: Timestamp.now(),
+      createdBy: 'admin@example.com', method: 'upi', utr, claimId,
     });
-    duplicateTarget.set(doc(memberDb, COLLECTIONS.utrLocks, targetLockId), {
-      kind: 'target', claimId: secondUtr, memberUid: 'member-uid', purpose: 'weekly', targetKey: claim.targetKey, utr: secondUtr, createdAt: Timestamp.now(),
+    approve.set(doc(adminDb, COLLECTIONS.contributions, contributionId), {
+      memberEmail: 'member@example.com', memberId: 'FF-MEMBER', memberName: 'member', weekKey,
+      amount: APP_CONFIG.defaultSettings.WEEKLY_CONTRIBUTION, transactionId: ledgerId, date: '2026-12-01',
     });
-    await assertFails(duplicateTarget.commit());
-    await assertFails(setDoc(doc(memberDb, COLLECTIONS.paymentClaims, utr), { ...claim, amount: 1 }));
+    approve.delete(doc(adminDb, COLLECTIONS.utrLocks, targetLockId));
+    const eventId = 'approvalEvent12345678';
+    approve.set(doc(adminDb, 'ff_notificationEvents', eventId), {
+      type: 'claim_approved', title: 'UPI claim approved', body: 'Your payment was approved.', route: '/pay',
+      recipientRole: 'member', recipientUid: 'member-uid', sourcePath: `${COLLECTIONS.paymentClaims}/${claimId}`,
+      sourceId: claimId, notified: false, createdAt: Timestamp.now(),
+    });
+    await assertSucceeds(approve.commit());
+    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.contributions, contributionId)));
+    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.transactions, ledgerId)));
+    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.paymentClaims, claimId)));
+    await assertFails(getDoc(doc(otherDb, COLLECTIONS.paymentClaims, claimId)));
+
+    const rejectedId = 'rejectedClaim1234567';
+    const rejectedTarget = 'target__member-uid__weekly__2026-12-07';
+    const rejectedClaim = { ...baseClaim, weekKey: '2026-12-07', targetKey: 'weekly__2026-12-07', targetLockId: rejectedTarget };
+    const rejectedRef = doc(memberDb, COLLECTIONS.paymentClaims, rejectedId);
+    const rejectSubmit = writeBatch(memberDb);
+    rejectSubmit.set(rejectedRef, rejectedClaim);
+    rejectSubmit.set(doc(memberDb, COLLECTIONS.utrLocks, rejectedTarget), { kind: 'target', claimId: rejectedId, memberUid: 'member-uid', purpose: 'weekly', targetKey: rejectedClaim.targetKey, utr, createdAt: Timestamp.now() });
+    await assertSucceeds(rejectSubmit.commit());
+    const reject = writeBatch(adminDb);
+    reject.update(doc(adminDb, COLLECTIONS.paymentClaims, rejectedId), { status: 'rejected', reviewedBy: 'admin@example.com', reviewedAt: Timestamp.now(), rejectReason: 'Please check the UTR.' });
+    reject.delete(doc(adminDb, COLLECTIONS.utrLocks, rejectedTarget));
+    reject.set(doc(adminDb, 'ff_notificationEvents', 'rejectionEvent1234567'), {
+      type: 'claim_rejected', title: 'UPI claim needs attention', body: 'Please check the UTR.', route: '/pay',
+      recipientRole: 'member', recipientUid: 'member-uid', sourcePath: `${COLLECTIONS.paymentClaims}/${rejectedId}`,
+      sourceId: rejectedId, notified: false, createdAt: Timestamp.now(),
+    });
+    await assertSucceeds(reject.commit());
+    const retryId = 'sameUtrRetry12345678';
+    const retry = writeBatch(memberDb);
+    retry.set(doc(memberDb, COLLECTIONS.paymentClaims, retryId), { ...rejectedClaim, paidDate: '2026-12-01' });
+    retry.set(doc(memberDb, COLLECTIONS.utrLocks, rejectedTarget), { kind: 'target', claimId: retryId, memberUid: 'member-uid', purpose: 'weekly', targetKey: rejectedClaim.targetKey, utr, createdAt: Timestamp.now() });
+    await assertSucceeds(retry.commit());
+    await assertSucceeds(getDoc(doc(memberDb, 'ff_notificationEvents', 'rejectionEvent1234567')));
   });
 
   it('allows active members to read payment settings and confines Help requests and files to their owner or Admin', async () => {

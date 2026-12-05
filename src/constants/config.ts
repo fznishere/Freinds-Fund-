@@ -40,6 +40,9 @@ export const COLLECTIONS = {
   utrLocks: `${APP_CONFIG.collectionPrefix}utrLocks`,
   weeklyPledges: `${APP_CONFIG.collectionPrefix}weeklyPledges`,
   helpRequests: `${APP_CONFIG.collectionPrefix}helpRequests`,
+  withdrawalSettings: `${APP_CONFIG.collectionPrefix}withdrawalSettings`,
+  withdrawalRequests: `${APP_CONFIG.collectionPrefix}withdrawalRequests`,
+  withdrawalTransactions: `${APP_CONFIG.collectionPrefix}withdrawalTransactions`,
 } as const;
 
 export type SettingKey = keyof typeof APP_CONFIG.defaultSettings;

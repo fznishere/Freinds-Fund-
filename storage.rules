@@ -19,14 +19,11 @@ service firebase.storage {
         && userProfile().data.role == 'member'
         && userProfile().data.status == 'active';
     }
-    function allowedChatFileType() {
-      return request.resource.contentType in [
+    function allowedChatImageType() {
+        return request.resource.contentType in [
         'image/jpeg',
         'image/png',
-        'application/pdf',
-        'text/plain',
-        'application/msword',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        'image/webp'
       ];
     }
 
@@ -34,8 +31,8 @@ service firebase.storage {
       allow read: if isAdmin() || (isActiveMember() && request.auth.uid == memberUid);
       allow create: if (isAdmin() || (isActiveMember() && request.auth.uid == memberUid))
         && request.resource.size > 0
-        && request.resource.size <= 10 * 1024 * 1024
-        && allowedChatFileType()
+        && request.resource.size <= 1024 * 1024
+        && allowedChatImageType()
         && fileName.size() <= 160
         && request.resource.metadata.memberUid == memberUid
         && request.resource.metadata.messageId == messageId;

@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, LogOut, RefreshCw } from 'lucide-react';
 import { AuthProvider, SettingsProvider, ThemeProvider, useAuth, useFundSettings } from './context';
 import { AppShell, AlertMessage, BusyState, Footer, BrandLogo } from './components';
-import { HelpBubble } from './components/HelpBubble';
+import { GlobalBubbles } from './components/GlobalBubbles';
 import { IntroScreens } from './components/IntroScreens';
 import { logout, refreshVerifiedUser, sendVerificationEmail } from './services/auth';
 import { createFirstAdmin, readBootstrapState, claimMemberProfile } from './services/members';
@@ -23,17 +23,26 @@ import { ProfilePage } from './pages/ProfilePage';
 import { AdminChatThreadPage, AdminChatsPage, MemberChatPage } from './pages/ChatPages';
 import { MemberPaymentPage } from './pages/MemberPaymentPage';
 import { AdminPaymentReviewPage } from './pages/AdminPaymentReviewPage';
+import { WithdrawalsPage } from './pages/WithdrawalsPage';
 import { subscribePaymentClaims } from './services/paymentClaims';
-import { cancelWeeklyReminder, notifyAdminOfPendingClaims, notifyMemberClaimStatus, scheduleWeeklyReminder } from './services/localNotifications';
+import { cancelAdminWeeklyReminders, cancelWeeklyReminder, notifyAdminOfPendingClaims, notifyMemberClaimStatus, scheduleAdminWeeklyReminders, scheduleWeeklyReminder } from './services/localNotifications';
 import { loadWeeklyPledge } from './services/weeklyPledges';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { loadAdminReminders, subscribeAdminReminders } from './services/adminReminders';
+import { subscribeMemberContributions } from './services/ledger';
+import { indianWeekKey } from './lib/finance';
+import { resolveBackDecision, setBackHandlerRegistered } from './lib/backNavigation';
 import { AdminHelpInboxPage, AdminHelpRequestDetailPage, HelpRequestDetailPage, HelpRequestFormPage, HelpSupportPage } from './pages/HelpPages';
+import { DiagnosticsPage } from './pages/DiagnosticsPage';
+import { attachPushActionHandlers, enablePushNotifications, watchNotificationEvents } from './services/appNotifications';
 import './styles.css';
 import './styles-professional.css';
 import './styles-export.css';
 import './styles-semantic.css';
 import './styles-premium-theme.css';
 import './styles-neon-2026.css';
+import './styles-correction.css';
+import './styles-withdrawals.css';
 
 if (Capacitor.isNativePlatform()) {
   void StatusBar.setOverlaysWebView({ overlay: false }).then(() => Promise.all([
@@ -130,18 +139,44 @@ function RouteTree() {
   const { authUser, profile } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [exitPrompt, setExitPrompt] = useState(false);
+  const lastBackAt = useRef(0);
+  const currentRoute = useRef({ pathname: location.pathname, state: location.state as { from?: string } | null });
+  const navigateRef = useRef(navigate);
+  const [backToast, setBackToast] = useState(false);
+  useEffect(() => { currentRoute.current = { pathname: location.pathname, state: location.state as { from?: string } | null }; }, [location.pathname, location.state]);
+  useEffect(() => { navigateRef.current = navigate; }, [navigate]);
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
-
-    const listener = CapApp.addListener('backButton', ({ canGoBack }) => {
-      const overlay = document.querySelector('[role="dialog"], .upi-sheet-backdrop, .chat-emoji-picker');
-      if (overlay) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return; }
-      if (canGoBack && location.pathname !== '/' && location.pathname !== '/dashboard') { navigate(-1); return; }
-      setExitPrompt(true);
+    let exitTimer: number | undefined;
+    let active = true;
+    const listener = CapApp.addListener('backButton', () => {
+      const overlay = document.querySelector('[role="dialog"], .upi-sheet-backdrop, .chat-emoji-picker, .chat-image-viewer');
+      const decision = resolveBackDecision({ path: currentRoute.current.pathname, overlayOpen: Boolean(overlay), now: Date.now(), lastBackAt: lastBackAt.current });
+      lastBackAt.current = decision.nextBackAt;
+      if (decision.action === 'dismiss-overlay' && overlay) {
+        const closeButton = overlay.querySelector('button[aria-label*="Close"], button[aria-label*="close"]')
+          ?? Array.from(overlay.querySelectorAll('button')).find((button) => /^(cancel|close|back|stay|dismiss)/i.test(button.textContent?.trim() ?? ''));
+        if (closeButton instanceof HTMLButtonElement) closeButton.click();
+        else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return;
+      }
+      if (decision.action === 'exit') { void CapApp.exitApp(); return; }
+      if (decision.action === 'show-exit-toast') {
+        setBackToast(true);
+        window.clearTimeout(exitTimer);
+        exitTimer = window.setTimeout(() => setBackToast(false), 1800);
+        return;
+      }
+      const { pathname, state } = currentRoute.current;
+      if (decision.action === 'home') { navigateRef.current('/dashboard', { replace: true }); return; }
+      if (pathname === '/chats') { navigateRef.current(state?.from ?? '/dashboard', { replace: true }); return; }
+      if (/^\/chats\/[^/]+$/.test(pathname)) { navigateRef.current(state?.from ?? '/chats', { replace: true }); return; }
+      if (pathname === '/chat') { navigateRef.current(state?.from ?? '/dashboard', { replace: true }); return; }
+      if (!['/', '/setup-admin', '/verify', '/claim'].includes(pathname)) navigateRef.current(-1);
     });
-    return () => { void listener.then((handle) => handle.remove()); };
-  }, [navigate, location.pathname]);
+    void listener.then((handle) => { if (active) setBackHandlerRegistered(true); else void handle.remove(); }).catch(() => setBackHandlerRegistered(false));
+    return () => { active = false; setBackHandlerRegistered(false); window.clearTimeout(exitTimer); void listener.then((handle) => handle.remove()); };
+  }, []);
   useEffect(() => {
     if (authUser && profile && window.location.hash === '#/') window.location.hash = '#/dashboard';
     if (authUser && !authUser.emailVerified && window.location.hash === '#/') window.location.hash = '#/verify';
@@ -160,24 +195,20 @@ function RouteTree() {
       <Route path="/loans" element={<LoansPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/profile" element={<ProfilePage />} />
+      <Route path="/diagnostics" element={<DiagnosticsPage />} />
       <Route path="/chat" element={<MemberChatPage />} />
       <Route path="/chats" element={<AdminChatsPage />} />
       <Route path="/chats/:memberUid" element={<AdminChatThreadPage />} />
       <Route path="/pay" element={<MemberPaymentPage />} />
       <Route path="/upi-review" element={<AdminPaymentReviewPage />} />
+      <Route path="/withdrawals" element={<WithdrawalsPage />} />
       <Route path="/help/new/:topic" element={<HelpRequestFormPage />} />
       <Route path="/help/requests/:id" element={<HelpRequestDetailPage />} />
       <Route path="/help/inbox" element={<AdminHelpInboxPage />} />
       <Route path="/help/inbox/:id" element={<AdminHelpRequestDetailPage />} />
     </Route></Route></Route>
     <Route path="*" element={<Navigate to={authUser ? '/dashboard' : '/'} replace />} />
-  </Routes>{exitPrompt && <div className="ff-exit-backdrop" role="presentation" onClick={() => setExitPrompt(false)}>
-    <section className="ff-exit-dialog" role="dialog" aria-modal="true" aria-labelledby="ff-exit-title" onClick={(event) => event.stopPropagation()}>
-      <h2 id="ff-exit-title">Exit Friends Fund?</h2>
-      <p>Your work is saved. You can close the app now.</p>
-      <div><button className="button button--quiet" onClick={() => setExitPrompt(false)}>Stay</button><button className="button button--primary" onClick={() => void CapApp.exitApp()}>Exit app</button></div>
-    </section>
-  </div>}</>;
+  </Routes>{backToast && <div className="back-exit-toast" role="status">Press back again to exit</div>}</>;
 }
 
 function App() {
@@ -188,8 +219,23 @@ function AppContent() {
   const { authUser, profile, loading } = useAuth();
   const { settings } = useFundSettings();
   const [introComplete, setIntroComplete] = useState(false);
+  const [showNotificationPrompt, setShowNotificationPrompt] = useState(false);
+  const [notificationPromptBusy, setNotificationPromptBusy] = useState(false);
   const previousStatuses = useRef<Map<string, string>>(new Map());
   const location = useLocation();
+
+  useEffect(() => {
+    if (!profile || !authUser || !Capacitor.isNativePlatform()) return;
+    const key = `ff-notification-prompt:${profile.uid}`;
+    if (!localStorage.getItem(key)) setShowNotificationPrompt(true);
+    return watchNotificationEvents(profile, () => undefined);
+  }, [profile?.uid, profile?.role, authUser?.uid]);
+
+  useEffect(() => {
+    let removePush: (() => void) | undefined;
+    void attachPushActionHandlers().then((remove) => { removePush = remove; }).catch(() => undefined);
+    return () => removePush?.();
+  }, []);
 
   useEffect(() => {
     if (!profile?.uid) { previousStatuses.current.clear(); return; }
@@ -220,6 +266,29 @@ function AppContent() {
   }, [profile?.uid, profile?.role, settings?.WEEKLY_CONTRIBUTION]);
 
   useEffect(() => {
+    if (profile?.role !== 'member' || !profile.uid || !settings) return;
+    let active = true;
+    let reminderState: { enabled: boolean; intervalHours: 1 | 3 | 5; skipPaid: boolean } | null = null;
+    let contributionRows: Array<{ weekKey: string }> = [];
+    const sync = async () => {
+      const reminder = reminderState;
+      if (!reminder || !active) return;
+      if (!reminder.enabled) { await cancelAdminWeeklyReminders().catch(() => undefined); return; }
+      try {
+        const alreadyPaid = reminder.skipPaid && contributionRows.some((item) => item.weekKey === indianWeekKey(new Date()));
+        await scheduleAdminWeeklyReminders(reminder.intervalHours, settings.WEEKLY_CONTRIBUTION, alreadyPaid);
+      } catch { /* Keep already scheduled reminders if Firestore is temporarily unavailable. */ }
+    };
+    const unsubscribe = subscribeAdminReminders((value) => { reminderState = value; void sync(); }, () => undefined);
+    const unsubscribeContributions = subscribeMemberContributions(profile.email, (rows) => { contributionRows = rows; void sync(); }, () => undefined);
+    const refresh = () => { void loadAdminReminders().then((value) => { reminderState = value; return sync(); }).catch(() => undefined); };
+    window.addEventListener('focus', refresh);
+    let removeAppState: (() => void) | undefined;
+    void CapApp.addListener('appStateChange', ({ isActive }) => { if (isActive) refresh(); }).then((listener) => { removeAppState = () => { void listener.remove(); }; }).catch(() => undefined);
+    return () => { active = false; unsubscribe(); unsubscribeContributions(); window.removeEventListener('focus', refresh); removeAppState?.(); };
+  }, [profile?.uid, profile?.role, profile?.email, settings?.WEEKLY_CONTRIBUTION]);
+
+  useEffect(() => {
     let removeActionListener: (() => void) | undefined;
     void LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
       const route = action.notification.extra?.route;
@@ -230,8 +299,9 @@ function AppContent() {
 
   if (loading) return <BusyState />;
   if (!authUser && !introComplete) return <IntroScreens onComplete={() => setIntroComplete(true)} />;
-  const isChatRoute = location.pathname === '/chat' || location.pathname.startsWith('/chats');
-  return <><RouteTree />{!isChatRoute && <HelpBubble />}</>;
+  const isComposerRoute = location.pathname === '/chat' || location.pathname.startsWith('/chats/') || location.pathname.startsWith('/help/requests/') || location.pathname.startsWith('/help/inbox/') || location.pathname.startsWith('/help/new/');
+  const finishPrompt = () => { if (profile?.uid) localStorage.setItem(`ff-notification-prompt:${profile.uid}`, '1'); setShowNotificationPrompt(false); };
+  return <><RouteTree />{!isComposerRoute && <GlobalBubbles />}{showNotificationPrompt && profile && <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="notification-prompt-title"><section className="modal-card"><p className="eyebrow">FRIENDS FUND NOTIFICATIONS</p><h2 id="notification-prompt-title">Stay up to date?</h2><p className="muted">Get weekly reminders and important updates about payments, withdrawals, Help requests and private Admin chat. You can manage this later from Profile.</p><div className="dialog-actions"><button className="button button--quiet" onClick={finishPrompt}>Not now</button><button className="button button--gold" disabled={notificationPromptBusy} onClick={() => { setNotificationPromptBusy(true); void enablePushNotifications(profile).finally(() => { setNotificationPromptBusy(false); finishPrompt(); }); }}>{notificationPromptBusy ? 'Requesting…' : 'Allow notifications'}</button></div></section></div>}</>;
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronRight, KeyRound, LogOut, MessageCircle, ShieldCheck } from 'lucide-react';
+import { Bell, ChevronRight, KeyRound, LogOut, MessageCircle, ShieldCheck, Activity } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, useFundSettings } from '../context';
 import { changeCurrentPassword, logout } from '../services/auth';
@@ -8,7 +8,7 @@ import { ProfilePhotoPicker } from '../components/ProfilePhoto';
 import { saveProfilePhoto } from '../services/profilePhotos';
 import { loadWeeklyPledge, saveWeeklyPledge } from '../services/weeklyPledges';
 import { cancelWeeklyReminder, ensureNotificationPermission, scheduleWeeklyReminder } from '../services/localNotifications';
-import { ThemeSelector } from '../components/ThemeSelector';
+import { enablePushNotifications } from '../services/appNotifications';
 
 export function ProfilePage() {
   const navigate = useNavigate();
@@ -25,6 +25,8 @@ export function ProfilePage() {
   const [reminderBusy, setReminderBusy] = useState(false);
   const [reminderError, setReminderError] = useState('');
   const [reminderMessage, setReminderMessage] = useState('');
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const [notificationMessage, setNotificationMessage] = useState('');
   const { confirm, element } = useInlineConfirm();
 
   const submit = async (event: FormEvent) => {
@@ -129,6 +131,12 @@ export function ProfilePage() {
       </form>
     </section>}
 
+    <section className="panel profile-notification-panel">
+      <div className="panel-heading"><div><h2>Notifications</h2><p>Payment approvals, withdrawal updates, Help requests and private chat messages.</p></div><Bell color="#5ce1ff" size={19} /></div>
+      {notificationMessage && <AlertMessage kind="success">{notificationMessage}</AlertMessage>}
+      <button type="button" className="button button--quiet" disabled={notificationBusy} onClick={() => { setNotificationBusy(true); setNotificationMessage(''); void enablePushNotifications(profile).then((result) => setNotificationMessage(result.granted ? 'Notifications are enabled or already allowed on this device.' : 'Notifications remain disabled. You can allow them in Android settings.')).catch((issue) => setNotificationMessage(issue instanceof Error ? issue.message : 'Notification settings could not be updated.')).finally(() => setNotificationBusy(false)); }}>{notificationBusy ? 'Updating…' : 'Manage notifications'}</button>
+    </section>
+
     <section className="panel profile-password">
       <div className="panel-heading"><div><h2>Change password</h2><p>Use your current password to confirm this change.</p></div><KeyRound color="#5ce1ff" size={18} /></div>
       {error && <AlertMessage>{error}</AlertMessage>}
@@ -146,7 +154,7 @@ export function ProfilePage() {
       <ChevronRight size={18} aria-hidden="true" />
     </button>}
 
-    <div className="profile-theme-selector"><ThemeSelector /></div>
+    <button type="button" className="button button--quiet" onClick={() => navigate('/diagnostics')}><Activity size={17} />Diagnostics</button>
 
     <button type="button" className="button profile-logout" onClick={signOut}><LogOut size={17} aria-hidden="true" />Log Out</button>
     {element}

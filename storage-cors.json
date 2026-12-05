@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["capacitor://localhost", "https://localhost", "http://localhost"],
+    "method": ["GET", "HEAD", "PUT", "POST", "DELETE"],
+    "responseHeader": ["Content-Type", "Content-Length", "Content-Disposition", "Authorization"],
+    "maxAgeSeconds": 3600
+  }
+]

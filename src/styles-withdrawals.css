@@ -1,0 +1,28 @@
+.withdrawal-balance-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+  padding: 22px;
+  border: 1px solid rgba(92, 225, 255, .28);
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(9, 44, 72, .95), rgba(4, 17, 38, .96));
+  box-shadow: 0 18px 40px rgba(0, 0, 0, .2);
+}
+.withdrawal-balance-card strong { display: block; margin: 5px 0; color: #f5fbff; font-size: clamp(2rem, 7vw, 3rem); letter-spacing: -.04em; }
+.withdrawal-balance-card span { color: #a4c4d4; font-size: .84rem; }
+.withdrawal-balance-card svg { color: #5ce1ff; }
+.withdrawal-row, .admin-withdrawal-member { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: 1px solid rgba(147, 188, 208, .12); }
+.withdrawal-row:last-child, .admin-withdrawal-member:last-child { border-bottom: 0; }
+.withdrawal-details { display: inline-flex; flex-wrap: wrap; gap: 6px; color: #9bb8c8; }
+.withdrawal-details span + span::before { content: '·'; margin-right: 6px; color: #5ce1ff; }
+.withdrawal-row__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
+.admin-withdrawal-controls { display: grid; grid-template-columns: minmax(110px, 150px) minmax(180px, 1fr) auto; gap: 8px; align-items: center; min-width: min(100%, 560px); }
+.admin-withdrawal-controls input, .withdrawal-reason-input { min-width: 0; }
+@media (max-width: 700px) {
+  .withdrawal-row, .admin-withdrawal-member { flex-direction: column; }
+  .withdrawal-row__actions { justify-content: flex-start; }
+  .admin-withdrawal-controls { width: 100%; grid-template-columns: 1fr; }
+  .withdrawal-balance-card { padding: 18px; }
+}

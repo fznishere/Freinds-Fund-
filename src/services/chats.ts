@@ -2,16 +2,12 @@ import {
   collection, doc, getDoc, onSnapshot, orderBy, query, runTransaction, serverTimestamp,
   type DocumentData, type Unsubscribe,
 } from 'firebase/firestore';
-import { deleteObject, getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
+import { getBlob, ref } from 'firebase/storage';
 import { COLLECTIONS } from '../constants/config';
 import type { ChatAttachment, ChatMessage, ChatThread, UserRole } from '../types';
 import { requireDb, requireStorage } from '../firebase';
+import { createNotificationEventRef, queueEventInTransaction } from './notificationEvents';
 
-const MAX_CHAT_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-const ALLOWED_CHAT_TYPES = new Set([
-  'image/jpeg', 'image/png', 'application/pdf', 'text/plain',
-  'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-]);
 const threadRef = (memberUid: string) => doc(requireDb(), COLLECTIONS.chats, memberUid);
 const messagesRef = (memberUid: string) => collection(requireDb(), COLLECTIONS.chats, memberUid, 'messages');
 const asThread = (id: string, data: DocumentData): ChatThread => ({
@@ -25,6 +21,10 @@ const asMessage = (id: string, data: DocumentData): ChatMessage => ({
   id, senderUid: String(data.senderUid ?? ''), senderRole: data.senderRole === 'admin' ? 'admin' : 'member',
   text: String(data.text ?? ''), createdAt: data.createdAt,
   attachment: data.attachment && typeof data.attachment === 'object' ? data.attachment as ChatAttachment : undefined,
+  type: data.type === 'image' ? 'image' : undefined,
+  imageData: typeof data.imageData === 'string' ? data.imageData : undefined,
+  width: Number.isFinite(data.width) ? Number(data.width) : undefined,
+  height: Number.isFinite(data.height) ? Number(data.height) : undefined,
 });
 
 export async function ensureChatThread(memberUid: string, memberName: string): Promise<void> {
@@ -63,6 +63,7 @@ async function writeMessage(memberUid: string, senderUid: string, senderRole: Us
   const ref = doc(firestore, COLLECTIONS.chats, memberUid);
   const messageRef = messageId ? doc(firestore, COLLECTIONS.chats, memberUid, 'messages', messageId)
     : doc(collection(firestore, COLLECTIONS.chats, memberUid, 'messages'));
+  const eventRef = createNotificationEventRef(firestore);
   await runTransaction(firestore, async (transaction) => {
     const snap = await transaction.get(ref);
     if (snap.exists() && snap.data().memberUid !== memberUid) throw new Error('This chat thread is not available.');
@@ -77,6 +78,12 @@ async function writeMessage(memberUid: string, senderUid: string, senderRole: Us
     if (snap.exists()) transaction.update(ref, update);
     else transaction.set(ref, { memberUid, memberName: memberName.trim(), ...update });
     transaction.set(messageRef, { senderUid, senderRole, text: clean, ...(attachment ? { attachment } : {}), createdAt: serverTimestamp() });
+    queueEventInTransaction(transaction, eventRef, {
+      type: 'chat_message', title: senderRole === 'admin' ? 'New message from Admin' : 'New chat message',
+      body: clean.slice(0, 300), route: senderRole === 'admin' ? '/chat' : '/chats',
+      recipientRole: senderRole === 'admin' ? 'member' : 'admin', recipientUid: senderRole === 'admin' ? memberUid : '',
+      sourcePath: `ff_chats/${memberUid}/messages/${messageRef.id}`, sourceId: messageRef.id,
+    });
   });
 }
 
@@ -84,65 +91,57 @@ export async function sendChatMessage(memberUid: string, senderUid: string, send
   await writeMessage(memberUid, senderUid, senderRole, memberName, text);
 }
 
-export async function sendChatAttachment(
+export async function sendChatImage(
   memberUid: string, senderUid: string, senderRole: UserRole, memberName: string,
-  file: File, caption: string, onProgress: (percent: number) => void,
+  image: { dataUrl: string; width: number; height: number; size: number }, caption: string,
+  onProgress: (percent: number) => void,
 ): Promise<void> {
-  if (!file.size || file.size > MAX_CHAT_ATTACHMENT_BYTES) throw new Error('File too large. Maximum attachment size is 10 MB.');
-  if (!ALLOWED_CHAT_TYPES.has(file.type)) throw new Error('Supported files: JPG, PNG, PDF, TXT, DOC and DOCX.');
-  if (caption.trim().length > 1000) throw new Error('Messages must be 1,000 characters or fewer.');
-  const firestore = requireDb();
-  const thread = threadRef(memberUid);
-  const messageRef = doc(collection(firestore, COLLECTIONS.chats, memberUid, 'messages'));
-  const fileId = messageRef.id;
-  const safeName = file.name.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'attachment';
-  const storagePath = `ff_chat_attachments/${memberUid}/${fileId}/${safeName}`;
-  const storageRef = ref(requireStorage(), storagePath);
-  const attachment: ChatAttachment = {
-    fileName: file.name.slice(0, 160),
-    contentType: file.type,
-    size: file.size,
-    storagePath,
-  };
-  const clean = caption.trim() || `📎 ${file.name}`;
-  onProgress(0);
-  const uploadTask = uploadBytesResumable(storageRef, file, {
-    contentType: file.type,
-    customMetadata: { memberUid, messageId: fileId },
-  });
-  await new Promise<void>((resolve, reject) => {
-    uploadTask.on('state_changed',
-      (snapshot) => onProgress(Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100)),
-      reject,
-      () => resolve());
-  });
-  try {
-    await runTransaction(firestore, async (transaction) => {
-      const snap = await transaction.get(thread);
-      if (snap.exists() && snap.data().memberUid !== memberUid) throw new Error('This chat thread is not available.');
-      const previous = snap.exists() ? snap.data() : {};
-      const update = {
-        lastMessage: clean,
-        lastAt: serverTimestamp(),
-        lastMessageId: messageRef.id,
-        adminUnread: senderRole === 'member' ? Number(previous.adminUnread ?? 0) + 1 : 0,
-        memberUnread: senderRole === 'admin' ? Number(previous.memberUnread ?? 0) + 1 : 0,
-      };
-      if (snap.exists()) transaction.update(thread, update);
-      else transaction.set(thread, { memberUid, memberName: memberName.trim(), ...update });
-      transaction.set(messageRef, { senderUid, senderRole, text: clean, attachment, createdAt: serverTimestamp() });
-    });
-  } catch (error) {
-    await deleteObject(storageRef).catch(() => undefined);
-    throw error;
+  const allowed = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+  if (!allowed.test(image.dataUrl) || image.size <= 0 || image.size > 480 * 1024 || image.dataUrl.length >= 700_000) {
+    throw new Error('Image is too large. Please choose another image.');
   }
+  if (caption.trim().length > 1000) throw new Error('Messages must be 1,000 characters or fewer.');
+  const db = requireDb();
+  const thread = threadRef(memberUid);
+  const messageRef = doc(collection(db, COLLECTIONS.chats, memberUid, 'messages'));
+  const eventRef = createNotificationEventRef(db);
+  const clean = caption.trim() || '📷 Image';
+  onProgress(10);
+  await runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(thread);
+    if (snap.exists() && snap.data().memberUid !== memberUid) throw new Error('This chat thread is not available.');
+    const previous = snap.exists() ? snap.data() : {};
+    const update = {
+      lastMessage: clean, lastAt: serverTimestamp(), lastMessageId: messageRef.id,
+      adminUnread: senderRole === 'member' ? Number(previous.adminUnread ?? 0) + 1 : 0,
+      memberUnread: senderRole === 'admin' ? Number(previous.memberUnread ?? 0) + 1 : 0,
+    };
+    if (snap.exists()) transaction.update(thread, update);
+    else transaction.set(thread, { memberUid, memberName: memberName.trim(), ...update });
+    transaction.set(messageRef, {
+      senderUid, senderRole, text: clean, type: 'image', imageData: image.dataUrl,
+      width: image.width, height: image.height, createdAt: serverTimestamp(),
+    });
+    queueEventInTransaction(transaction, eventRef, {
+      type: 'chat_message', title: senderRole === 'admin' ? 'New message from Admin' : 'New chat message',
+      body: clean.slice(0, 300), route: senderRole === 'admin' ? '/chat' : '/chats',
+      recipientRole: senderRole === 'admin' ? 'member' : 'admin', recipientUid: senderRole === 'admin' ? memberUid : '',
+      sourcePath: `ff_chats/${memberUid}/messages/${messageRef.id}`, sourceId: messageRef.id,
+    });
+  });
   onProgress(100);
 }
 
 export async function getChatAttachmentDataUrl(memberUid: string, fileId: string, storagePath?: string): Promise<string> {
   if (storagePath) {
     if (!storagePath.startsWith(`ff_chat_attachments/${memberUid}/`)) throw new Error('Attachment path is invalid.');
-    return getDownloadURL(ref(requireStorage(), storagePath));
+    const blob = await getBlob(ref(requireStorage(), storagePath));
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Attachment could not be opened.'));
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.readAsDataURL(blob);
+    });
   }
   // Legacy attachments created by older app versions remain readable.
   const snapshot = await getDoc(doc(requireDb(), COLLECTIONS.chats, memberUid, 'files', fileId));

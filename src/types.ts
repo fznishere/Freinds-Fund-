@@ -87,6 +87,10 @@ export interface ChatMessage {
   senderRole: UserRole;
   text: string;
   attachment?: ChatAttachment;
+  type?: 'image';
+  imageData?: string;
+  width?: number;
+  height?: number;
   createdAt?: Timestamp;
 }
 
@@ -123,6 +127,7 @@ export interface LoanRecord {
 
 export interface PenaltyRecord {
   id: string;
+  memberUid?: string;
   loanId: string;
   deadlineKey: string;
   memberEmail: string;
@@ -201,4 +206,40 @@ export interface WeeklyPledge {
   amount: number;
   acceptedAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export type WithdrawalMethod = 'bank' | 'upi';
+export type WithdrawalStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'paid';
+
+export interface WithdrawalSetting {
+  id: string;
+  memberUid: string;
+  memberEmail: string;
+  memberId: string;
+  availableBalance: number;
+  reservedBalance: number;
+  updatedAt?: Timestamp;
+  updatedBy?: string;
+}
+
+export interface WithdrawalRequest {
+  id: string;
+  memberUid: string;
+  memberEmail: string;
+  memberName: string;
+  memberId: string;
+  amount: number;
+  method: WithdrawalMethod;
+  holderName: string;
+  accountNumber?: string;
+  ifsc?: string;
+  upiId?: string;
+  status: WithdrawalStatus;
+  reservedAmount: number;
+  createdAt?: Timestamp;
+  reviewedBy?: string;
+  reviewedAt?: Timestamp | null;
+  rejectionReason?: string;
+  paidAt?: Timestamp | null;
+  paidBy?: string;
 }
