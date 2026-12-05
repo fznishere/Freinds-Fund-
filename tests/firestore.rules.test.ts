@@ -433,6 +433,48 @@ describe('Firestore security rules', () => {
     await assertFails(getDoc(doc(memberDb, COLLECTIONS.withdrawalRequests, 'withdrawal-reject')));
   });
 
+  it('allows Admin UPI claim approval only with its linked transaction and contribution in the same write', async () => {
+    await seedCommon();
+    const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
+    const adminDb = testEnv.authenticatedContext('admin-uid', { email: 'admin@example.com', email_verified: true }).firestore();
+    const claimId = 'AbCdEfGhIjKlMnOpQrSt';
+    const utr = '987654321012';
+    const weekKey = '2026-11-23';
+    const targetLockId = `target__member-uid__weekly__${weekKey}`;
+    const claim = {
+      memberUid: 'member-uid', memberName: 'member', memberEmail: 'member@example.com', memberId: 'FF-MEMBER',
+      purpose: 'weekly', weekKey, loanId: '', penaltyId: '', targetKey: `weekly__${weekKey}`, targetLockId,
+      amount: APP_CONFIG.defaultSettings.WEEKLY_CONTRIBUTION, utr, paidDate: '', status: 'pending',
+      createdAt: Timestamp.now(), reviewedBy: '', reviewedAt: null, rejectReason: '',
+    };
+    const submit = writeBatch(memberDb);
+    submit.set(doc(memberDb, COLLECTIONS.paymentClaims, claimId), claim);
+    submit.set(doc(memberDb, COLLECTIONS.utrLocks, utr), { kind: 'utr', claimId, utr, memberUid: 'member-uid', targetLockId, createdAt: Timestamp.now() });
+    submit.set(doc(memberDb, COLLECTIONS.utrLocks, targetLockId), { kind: 'target', claimId, memberUid: 'member-uid', purpose: 'weekly', targetKey: claim.targetKey, utr, createdAt: Timestamp.now() });
+    submit.set(doc(memberDb, COLLECTIONS.notifications, claimId), { type: 'claim_submitted', memberUid: 'member-uid', memberEmail: 'member@example.com', claimId, utr, status: 'pending', createdAt: Timestamp.now() });
+    submit.set(doc(memberDb, COLLECTIONS.adminNotifications, 'approval-notice'), { title: 'Payment Claim Review', body: 'Member submitted claim', type: 'payment_claim_review', claimId, isRead: false, createdAt: Timestamp.now() });
+    await assertSucceeds(submit.commit());
+    await assertFails(updateDoc(doc(memberDb, COLLECTIONS.paymentClaims, claimId), { status: 'approved' }));
+
+    const transactionId = `upi__${utr}`;
+    const approval = writeBatch(adminDb);
+    approval.update(doc(adminDb, COLLECTIONS.paymentClaims, claimId), { status: 'approved', reviewedBy: 'admin@example.com', reviewedAt: Timestamp.now(), rejectReason: '' });
+    approval.delete(doc(adminDb, COLLECTIONS.utrLocks, targetLockId));
+    approval.set(doc(adminDb, COLLECTIONS.transactions, transactionId), {
+      memberEmail: 'member@example.com', memberId: 'FF-MEMBER', memberName: 'member', type: 'weekly', amount: claim.amount,
+      date: '2026-11-23', weekKey, note: `UPI UTR ${utr} verified by Admin`, createdAt: Timestamp.now(), createdBy: 'admin@example.com',
+      method: 'upi', utr, claimId,
+    });
+    approval.set(doc(adminDb, COLLECTIONS.contributions, `FF-MEMBER__${weekKey}`), {
+      memberEmail: 'member@example.com', memberId: 'FF-MEMBER', memberName: 'member', weekKey,
+      amount: claim.amount, transactionId, createdAt: Timestamp.now(),
+    });
+    await assertSucceeds(approval.commit());
+    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.paymentClaims, claimId)));
+    await assertSucceeds(getDoc(doc(adminDb, COLLECTIONS.utrLocks, utr)));
+    await assertFails(updateDoc(doc(adminDb, COLLECTIONS.paymentClaims, claimId), { status: 'rejected', rejectReason: 'undo' }));
+  });
+
   it('keeps a rejected UTR permanently reserved while releasing its target lock', async () => {
     await seedCommon();
     const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
