@@ -63,7 +63,7 @@ jobs:
             echo '::error::Repository must not contain ZIP/APK build inputs.'
             exit 1
           fi
-          grep -R -Fq 'ff_upi_claims' src || { echo '::error::Payment claim source marker is missing'; exit 1; }
+          grep -R -Fq 'ff_payment_claims' src || { echo '::error::Payment claim source marker is missing'; exit 1; }
           grep -R -Fq 'FRIENDS FUND' src || { echo '::error::FRIENDS FUND source marker is missing'; exit 1; }
           echo 'Repository source validation passed.'
 
