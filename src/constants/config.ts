@@ -33,13 +33,16 @@ export const COLLECTIONS = {
   reversalLocks: `${APP_CONFIG.collectionPrefix}reversalLocks`,
   penalties: `${APP_CONFIG.collectionPrefix}penalties`,
   notifications: `${APP_CONFIG.collectionPrefix}notifications`,
+  notificationEvents: `${APP_CONFIG.collectionPrefix}notification_events`,
   adminNotifications: `${APP_CONFIG.collectionPrefix}admin_notifications`,
   auditLog: `${APP_CONFIG.collectionPrefix}auditLog`,
   settings: `${APP_CONFIG.collectionPrefix}settings`,
-  paymentClaims: 'ff_payment_claims',
+  paymentClaims: 'ff_upi_claims',
   utrLocks: `${APP_CONFIG.collectionPrefix}utrLocks`,
   weeklyPledges: `${APP_CONFIG.collectionPrefix}weeklyPledges`,
   helpRequests: `${APP_CONFIG.collectionPrefix}helpRequests`,
+  withdrawalRequests: `${APP_CONFIG.collectionPrefix}withdrawal_requests`,
+  withdrawalLedger: `${APP_CONFIG.collectionPrefix}withdrawal_ledger`,
 } as const;
 
 export type SettingKey = keyof typeof APP_CONFIG.defaultSettings;

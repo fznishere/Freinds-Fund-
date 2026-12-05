@@ -1,14 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronRight, KeyRound, LogOut, MessageCircle, ShieldCheck } from 'lucide-react';
+import { ChevronRight, KeyRound, LogOut, MessageCircle, ShieldCheck, UserRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, useFundSettings } from '../context';
 import { changeCurrentPassword, logout } from '../services/auth';
 import { AlertMessage, PageHeading, StatusBadge, useInlineConfirm } from '../components';
 import { ProfilePhotoPicker } from '../components/ProfilePhoto';
 import { saveProfilePhoto } from '../services/profilePhotos';
+import { updateOwnFullName } from '../services/members';
 import { loadWeeklyPledge, saveWeeklyPledge } from '../services/weeklyPledges';
 import { cancelWeeklyReminder, ensureNotificationPermission, scheduleWeeklyReminder } from '../services/localNotifications';
-import { ThemeSelector } from '../components/ThemeSelector';
 
 export function ProfilePage() {
   const navigate = useNavigate();
@@ -25,6 +25,10 @@ export function ProfilePage() {
   const [reminderBusy, setReminderBusy] = useState(false);
   const [reminderError, setReminderError] = useState('');
   const [reminderMessage, setReminderMessage] = useState('');
+  const [fullName, setFullName] = useState(profile?.fullName ?? '');
+  const [nameBusy, setNameBusy] = useState(false);
+  const [nameError, setNameError] = useState('');
+  const [nameMessage, setNameMessage] = useState('');
   const { confirm, element } = useInlineConfirm();
 
   const submit = async (event: FormEvent) => {
@@ -57,6 +61,17 @@ export function ProfilePage() {
     }).catch(() => undefined);
     return () => { active = false; };
   }, [profile?.uid, profile?.role]);
+
+  useEffect(() => { if (profile?.fullName) setFullName(profile.fullName); }, [profile?.fullName]);
+
+  const saveName = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!profile) return;
+    setNameBusy(true); setNameError(''); setNameMessage('');
+    try { await updateOwnFullName(profile, fullName); await refreshProfile(); setNameMessage('Full name updated.'); }
+    catch (issue) { setNameError(issue instanceof Error ? issue.message : 'Full name could not be updated.'); }
+    finally { setNameBusy(false); }
+  };
 
   const saveReminder = async (event: FormEvent) => {
     event.preventDefault();
@@ -111,6 +126,14 @@ export function ProfilePage() {
       </dl>
     </section>
 
+    {profile.role === 'member' && <section className="panel profile-name-editor">
+      <div className="panel-heading"><div><h2>Full name</h2><p>This name appears on your dashboard and Admin chat.</p></div><UserRound color="#5ce1ff" size={18} /></div>
+      {nameError && <AlertMessage>{nameError}</AlertMessage>}{nameMessage && <AlertMessage kind="success">{nameMessage}</AlertMessage>}
+      <form className="form-stack" onSubmit={(event) => void saveName(event)}>
+        <label>Saved full name<input required minLength={2} maxLength={100} value={fullName} onChange={(event) => setFullName(event.target.value)} /></label>
+        <button className="button button--gold" disabled={nameBusy || fullName.trim() === profile.fullName.trim()}>{nameBusy ? 'Saving…' : 'Save full name'}</button>
+      </form>
+    </section>}
 
     {profile.role === 'member' && <section className="panel autopay-unavailable-panel">
       <div className="panel-heading"><div><h2>UPI AutoPay</h2><p>Automatic weekly ₹50 collection is not enabled.</p></div><span className="autopay-status">Not available</span></div>
@@ -146,7 +169,6 @@ export function ProfilePage() {
       <ChevronRight size={18} aria-hidden="true" />
     </button>}
 
-    <div className="profile-theme-selector"><ThemeSelector /></div>
 
     <button type="button" className="button profile-logout" onClick={signOut}><LogOut size={17} aria-hidden="true" />Log Out</button>
     {element}

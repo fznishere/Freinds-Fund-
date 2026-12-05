@@ -8,3 +8,11 @@ android/local.properties
 android/app/build/
 .DS_Store
 *.log
+
+# Build and delivery artifacts (never commit)
+*.apk
+*.zip
+android/app/build/
+android/.gradle/
+android/build/
+dist/

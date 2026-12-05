@@ -7,11 +7,8 @@ import { COLLECTIONS } from '../constants/config';
 import type { ChatAttachment, ChatMessage, ChatThread, UserRole } from '../types';
 import { requireDb, requireStorage } from '../firebase';
 
-const MAX_CHAT_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-const ALLOWED_CHAT_TYPES = new Set([
-  'image/jpeg', 'image/png', 'application/pdf', 'text/plain',
-  'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-]);
+const MAX_CHAT_ATTACHMENT_BYTES = 1 * 1024 * 1024;
+const ALLOWED_CHAT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const threadRef = (memberUid: string) => doc(requireDb(), COLLECTIONS.chats, memberUid);
 const messagesRef = (memberUid: string) => collection(requireDb(), COLLECTIONS.chats, memberUid, 'messages');
 const asThread = (id: string, data: DocumentData): ChatThread => ({
@@ -88,8 +85,8 @@ export async function sendChatAttachment(
   memberUid: string, senderUid: string, senderRole: UserRole, memberName: string,
   file: File, caption: string, onProgress: (percent: number) => void,
 ): Promise<void> {
-  if (!file.size || file.size > MAX_CHAT_ATTACHMENT_BYTES) throw new Error('File too large. Maximum attachment size is 10 MB.');
-  if (!ALLOWED_CHAT_TYPES.has(file.type)) throw new Error('Supported files: JPG, PNG, PDF, TXT, DOC and DOCX.');
+  if (!file.size || file.size > MAX_CHAT_ATTACHMENT_BYTES) throw new Error('File is too large. Maximum size is 1 MB.');
+  if (!ALLOWED_CHAT_TYPES.has(file.type)) throw new Error('Chat supports JPG, PNG or WEBP images only.');
   if (caption.trim().length > 1000) throw new Error('Messages must be 1,000 characters or fewer.');
   const firestore = requireDb();
   const thread = threadRef(memberUid);
@@ -104,7 +101,7 @@ export async function sendChatAttachment(
     size: file.size,
     storagePath,
   };
-  const clean = caption.trim() || `📎 ${file.name}`;
+  const clean = caption.trim() || 'Image';
   onProgress(0);
   const uploadTask = uploadBytesResumable(storageRef, file, {
     contentType: file.type,

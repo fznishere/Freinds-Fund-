@@ -34,7 +34,7 @@ service firebase.storage {
       allow read: if isAdmin() || (isActiveMember() && request.auth.uid == memberUid);
       allow create: if (isAdmin() || (isActiveMember() && request.auth.uid == memberUid))
         && request.resource.size > 0
-        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.size <= 1 * 1024 * 1024
         && allowedChatFileType()
         && fileName.size() <= 160
         && request.resource.metadata.memberUid == memberUid

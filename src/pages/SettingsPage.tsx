@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CreditCard, LogOut, QrCode, Save, SlidersHorizontal } from 'lucide-react';
+import { Bell, CreditCard, LogOut, QrCode, Save, SlidersHorizontal } from 'lucide-react';
 import { APP_CONFIG, type FundSettings, type SettingKey } from '../constants/config';
 import { useAuth, useFundSettings } from '../context';
 import type { PaymentSettings } from '../types';
@@ -9,7 +9,7 @@ import { validateUpiId } from '../lib/upi';
 import { AlertMessage, ConfirmDialog, EmptyState, PageHeading, useInlineConfirm } from '../components';
 import { UpiQr } from '../components/UpiQr';
 import { logout } from '../services/auth';
-import { ThemeSelector } from '../components/ThemeSelector';
+import { cancelAdminWeeklyReminders, ensureNotificationPermission, scheduleAdminWeeklyReminders, type ReminderInterval } from '../services/localNotifications';
 
 const fields: Array<{ key: SettingKey; label: string; hint: string; money?: boolean }> = [
   { key: 'MAX_MEMBERS', label: 'Maximum active members', hint: 'The app will stop new active profiles at this number.' },
@@ -34,6 +34,9 @@ export function SettingsPage() {
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [paymentMessage, setPaymentMessage] = useState('');
+  const [adminReminderEnabled, setAdminReminderEnabled] = useState(() => localStorage.getItem('ff_admin_reminder_enabled') === '1');
+  const [adminReminderInterval, setAdminReminderInterval] = useState<ReminderInterval>(() => Number(localStorage.getItem('ff_admin_reminder_interval') || 3) as ReminderInterval);
+  const [adminReminderMessage, setAdminReminderMessage] = useState('');
   const { confirm, element } = useInlineConfirm();
   useEffect(() => { if (settings) setValues({ ...settings }); }, [settings]);
   useEffect(() => {
@@ -77,7 +80,6 @@ export function SettingsPage() {
 
   return <>
     <PageHeading title="Fund settings" subtitle="Fund limits and optional direct UPI details." />
-    <ThemeSelector />
     {error && <AlertMessage>{error}</AlertMessage>}{message && <AlertMessage kind="success">{message}</AlertMessage>}
     <div className="cash-disclosure cash-disclosure--panel">Changing a setting never rewrites old entries. New weekly records, loan requests, handovers and penalties use the settings active at that time.</div>
     <form className="panel settings-form" onSubmit={(event) => { event.preventDefault(); setConfirming(true); }}>
@@ -87,6 +89,7 @@ export function SettingsPage() {
       <div className="dialog-actions"><button className="button button--gold" disabled={busy}><Save size={15} />Save settings</button></div>
     </form>
 
+    <form className="panel weekly-reminder-panel" onSubmit={(event) => { event.preventDefault(); void (async () => { try { if (adminReminderEnabled) { await ensureNotificationPermission(); await scheduleAdminWeeklyReminders(adminReminderInterval, settings.WEEKLY_CONTRIBUTION); } else await cancelAdminWeeklyReminders(); localStorage.setItem('ff_admin_reminder_enabled', adminReminderEnabled ? '1' : '0'); localStorage.setItem('ff_admin_reminder_interval', String(adminReminderInterval)); setAdminReminderMessage(adminReminderEnabled ? 'Weekly reminder notifications saved.' : 'Weekly reminder notifications turned off.'); } catch (issue) { setAdminReminderMessage(issue instanceof Error ? issue.message : 'Reminder settings could not be saved.'); } })(); }}><div className="panel-heading"><div><h2>Weekly reminder notifications</h2><p>Every Monday, from 9 AM to 9 PM, using local notifications.</p></div><Bell size={19} color="#5ce1ff" /></div><label className="checkbox-row"><input type="checkbox" checked={adminReminderEnabled} onChange={(event) => setAdminReminderEnabled(event.target.checked)} /><span><strong>Enable reminders</strong><small>Members receive the selected schedule when notifications are enabled on their device.</small></span></label><label>Interval<select value={adminReminderInterval} onChange={(event) => setAdminReminderInterval(Number(event.target.value) as ReminderInterval)}><option value="1">Every 1 hour (9 AM–9 PM)</option><option value="3">Every 3 hours (9 AM, 12 PM, 3 PM, 6 PM, 9 PM)</option><option value="5">Every 5 hours (9 AM, 2 PM, 7 PM)</option></select></label>{adminReminderMessage && <AlertMessage kind="success">{adminReminderMessage}</AlertMessage>}<button className="button button--gold" type="submit"><Save size={15} />Save reminder settings</button></form>
     <form className="panel upi-settings-card" onSubmit={(event) => void savePayments(event)}>
       <div className="panel-heading"><div><h2>Direct UPI details</h2><p>Optional, off until you save the switch on.</p></div><CreditCard size={19} color="#5ce1ff" /></div>
       {paymentError && <AlertMessage>{paymentError}</AlertMessage>}{paymentMessage && <AlertMessage kind="success">{paymentMessage}</AlertMessage>}

@@ -87,7 +87,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/ff_settings/payment;
     }
     function paymentClaimPath(utr) {
-      return /databases/$(database)/documents/ff_payment_claims/$(utr);
+      return /databases/$(database)/documents/ff_upi_claims/$(utr);
+    }
+    function claimPath(claimId) {
+      return /databases/$(database)/documents/ff_upi_claims/$(claimId);
     }
     function utrLockPath(lockId) {
       return /databases/$(database)/documents/ff_utrLocks/$(lockId);
@@ -181,21 +184,23 @@ service cloud.firestore {
         && data.memberId == get(userPath(myEmail())).data.memberId
         && data.memberName == get(userPath(myEmail())).data.fullName
         && data.purpose in ['weekly', 'loan', 'penalty']
-        && validUtr(claimId) && data.utr == claimId
+        && claimId.matches('^[A-Za-z0-9]{20}$') && validUtr(data.utr)
         && data.targetKey == expectedTargetKey(data) && data.targetLockId == targetId
         && data.amount is number && data.amount > 0
+        && (!data.keys().hasAny(['weekStart']) || (data.weekStart is string && data.weekStart == data.weekKey))
         && data.paidDate is string
         && (data.paidDate == '' || data.paidDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+        && (!data.keys().hasAny(['paymentDate']) || (data.paymentDate is string && data.paymentDate == data.paidDate))
         && data.status == 'pending' && data.createdAt is timestamp
         && data.reviewedBy == '' && data.reviewedAt == null
         && data.rejectReason == ''
-        && !exists(utrLockPath(claimId)) && !exists(utrLockPath(targetId))
+        && !exists(utrLockPath(data.utr)) && !exists(utrLockPath(targetId))
         && validPaymentTarget(data)
-        && existsAfter(utrLockPath(claimId))
-        && getAfter(utrLockPath(claimId)).data.kind == 'utr'
-        && getAfter(utrLockPath(claimId)).data.claimId == claimId
-        && getAfter(utrLockPath(claimId)).data.memberUid == request.auth.uid
-        && getAfter(utrLockPath(claimId)).data.targetLockId == targetId
+        && existsAfter(utrLockPath(data.utr))
+        && getAfter(utrLockPath(data.utr)).data.kind == 'utr'
+        && getAfter(utrLockPath(data.utr)).data.claimId == claimId
+        && getAfter(utrLockPath(data.utr)).data.memberUid == request.auth.uid
+        && getAfter(utrLockPath(data.utr)).data.targetLockId == targetId
         && existsAfter(utrLockPath(targetId))
         && getAfter(utrLockPath(targetId)).data.kind == 'target'
         && getAfter(utrLockPath(targetId)).data.claimId == claimId
@@ -250,7 +255,10 @@ service cloud.firestore {
         && nextClaim.loanId == beforeClaim.loanId && nextClaim.penaltyId == beforeClaim.penaltyId
         && nextClaim.amount == beforeClaim.amount && nextClaim.utr == beforeClaim.utr
         && nextClaim.targetLockId == beforeClaim.targetLockId && nextClaim.targetKey == beforeClaim.targetKey
-        && nextClaim.paidDate == beforeClaim.paidDate && nextClaim.reviewedBy == myEmail()
+        && (!beforeClaim.keys().hasAny(['weekStart']) || nextClaim.weekStart == beforeClaim.weekStart)
+        && nextClaim.paidDate == beforeClaim.paidDate
+        && (!beforeClaim.keys().hasAny(['paymentDate']) || nextClaim.paymentDate == beforeClaim.paymentDate)
+        && nextClaim.reviewedBy == myEmail()
         && nextClaim.reviewedAt is timestamp
         && !existsAfter(targetLock)
         && ((nextClaim.status == 'approved'
@@ -263,15 +271,16 @@ service cloud.firestore {
             && !existsAfter(utrLock)));
     }
     function validUpiTransaction(data, transactionId) {
-      let claimPath = paymentClaimPath(data.utr);
+      let claimDocument = claimPath(data.claimId);
       return data.method == 'upi' && validUtr(data.utr)
-        && existsAfter(claimPath)
-        && getAfter(claimPath).data.status == 'approved'
+        && data.claimId is string && data.claimId.matches('^[A-Za-z0-9]{20}$')
+        && existsAfter(claimDocument)
+        && getAfter(claimDocument).data.status == 'approved'
         && transactionId == 'upi__' + data.utr
-        && getAfter(claimPath).data.utr == data.utr
-        && getAfter(claimPath).data.memberEmail == data.memberEmail
-        && getAfter(claimPath).data.memberId == data.memberId
-        && getAfter(claimPath).data.amount == data.amount;
+        && getAfter(claimDocument).data.utr == data.utr
+        && getAfter(claimDocument).data.memberEmail == data.memberEmail
+        && getAfter(claimDocument).data.memberId == data.memberId
+        && getAfter(claimDocument).data.amount == data.amount;
     }
     function configExists() { return exists(settingsPath()); }
     function afterSettingsCount(expected) {
@@ -421,7 +430,17 @@ service cloud.firestore {
           && resource.data.uid == request.auth.uid
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photoDataUrl', 'photoUpdatedAt'])
-          && validProfilePhoto(request.resource.data));
+          && validProfilePhoto(request.resource.data))
+        || (isActiveMember()
+          && myEmail() == email
+          && resource.data.uid == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName'])
+          && request.resource.data.fullName is string
+          && request.resource.data.fullName.size() >= 2
+          && request.resource.data.fullName.size() <= 100
+          && existsAfter(memberDirectoryPath(request.auth.uid))
+          && getAfter(memberDirectoryPath(request.auth.uid)).data.displayName == request.resource.data.fullName);
       allow delete: if false;
     }
 
@@ -442,7 +461,15 @@ service cloud.firestore {
       allow update: if isAdmin()
         && request.resource.data.keys().hasOnly(['displayName', 'status'])
         && request.resource.data.displayName is string
-        && request.resource.data.status in ['active', 'inactive'];
+        && request.resource.data.status in ['active', 'inactive']
+        || (isActiveMember()
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['displayName', 'status'])
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() >= 2
+          && request.resource.data.displayName.size() <= 100
+          && request.resource.data.status == 'active'
+          && getAfter(userPath(myEmail())).data.fullName == request.resource.data.displayName);
       allow delete: if isAdmin();
     }
 
@@ -661,19 +688,19 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    match /ff_payment_claims/{claimId} {
+    match /ff_upi_claims/{claimId} {
       allow get, list: if isAdmin()
         || (isActiveMember() && resource.data.memberUid == request.auth.uid);
       allow create: if request.resource.data.keys().hasOnly([
-          'memberUid', 'memberName', 'memberEmail', 'memberId', 'purpose', 'weekKey', 'loanId', 'penaltyId',
-          'targetKey', 'targetLockId', 'amount', 'utr', 'paidDate', 'status', 'createdAt',
+          'memberUid', 'memberName', 'memberEmail', 'memberId', 'purpose', 'weekKey', 'weekStart', 'loanId', 'penaltyId',
+          'targetKey', 'targetLockId', 'amount', 'utr', 'paidDate', 'paymentDate', 'status', 'createdAt',
           'reviewedBy', 'reviewedAt', 'rejectReason'
         ])
         && validPaymentClaimCreate(request.resource.data, claimId);
       allow update: if isAdmin()
         && request.resource.data.keys().hasOnly([
-          'memberUid', 'memberName', 'memberEmail', 'memberId', 'purpose', 'weekKey', 'loanId', 'penaltyId',
-          'targetKey', 'targetLockId', 'amount', 'utr', 'paidDate', 'status', 'createdAt',
+          'memberUid', 'memberName', 'memberEmail', 'memberId', 'purpose', 'weekKey', 'weekStart', 'loanId', 'penaltyId',
+          'targetKey', 'targetLockId', 'amount', 'utr', 'paidDate', 'paymentDate', 'status', 'createdAt',
           'reviewedBy', 'reviewedAt', 'rejectReason'
         ])
         && validPaymentClaimReview(claimId, resource.data, request.resource.data);
@@ -686,34 +713,34 @@ service cloud.firestore {
           'kind', 'claimId', 'memberUid', 'targetLockId', 'purpose', 'targetKey', 'utr', 'createdAt'
         ])
         && ((isActiveMember() && request.resource.data.kind == 'utr'
-            && lockId == request.resource.data.claimId && validUtr(lockId)
+            && validUtr(lockId)
             && request.resource.data.memberUid == request.auth.uid
             && request.resource.data.createdAt is timestamp
-            && existsAfter(paymentClaimPath(lockId))
-            && getAfter(paymentClaimPath(lockId)).data.status == 'pending'
-            && getAfter(paymentClaimPath(lockId)).data.memberUid == request.auth.uid
-            && getAfter(paymentClaimPath(lockId)).data.utr == lockId
-            && getAfter(paymentClaimPath(lockId)).data.targetLockId == request.resource.data.targetLockId)
+            && existsAfter(claimPath(request.resource.data.claimId))
+            && getAfter(claimPath(request.resource.data.claimId)).data.status == 'pending'
+            && getAfter(claimPath(request.resource.data.claimId)).data.memberUid == request.auth.uid
+            && getAfter(claimPath(request.resource.data.claimId)).data.utr == lockId
+            && getAfter(claimPath(request.resource.data.claimId)).data.targetLockId == request.resource.data.targetLockId)
           || (isActiveMember() && request.resource.data.kind == 'target'
             && request.resource.data.createdAt is timestamp
             && request.resource.data.memberUid == request.auth.uid
-            && existsAfter(paymentClaimPath(request.resource.data.claimId))
-            && getAfter(paymentClaimPath(request.resource.data.claimId)).data.status == 'pending'
-            && getAfter(paymentClaimPath(request.resource.data.claimId)).data.memberUid == request.auth.uid
-            && getAfter(paymentClaimPath(request.resource.data.claimId)).data.utr == request.resource.data.utr
-            && getAfter(paymentClaimPath(request.resource.data.claimId)).data.targetLockId == lockId
-            && lockId == expectedTargetLockId(getAfter(paymentClaimPath(request.resource.data.claimId)).data)
-            && request.resource.data.purpose == getAfter(paymentClaimPath(request.resource.data.claimId)).data.purpose
-            && request.resource.data.targetKey == getAfter(paymentClaimPath(request.resource.data.claimId)).data.targetKey)
+            && existsAfter(claimPath(request.resource.data.claimId))
+            && getAfter(claimPath(request.resource.data.claimId)).data.status == 'pending'
+            && getAfter(claimPath(request.resource.data.claimId)).data.memberUid == request.auth.uid
+            && getAfter(claimPath(request.resource.data.claimId)).data.utr == request.resource.data.utr
+            && getAfter(claimPath(request.resource.data.claimId)).data.targetLockId == lockId
+            && lockId == expectedTargetLockId(getAfter(claimPath(request.resource.data.claimId)).data)
+            && request.resource.data.purpose == getAfter(claimPath(request.resource.data.claimId)).data.purpose
+            && request.resource.data.targetKey == getAfter(claimPath(request.resource.data.claimId)).data.targetKey)
           );
       allow update: if false;
       allow delete: if isAdmin()
         && ((resource.data.kind == 'utr'
-            && existsAfter(paymentClaimPath(resource.data.claimId))
-            && getAfter(paymentClaimPath(resource.data.claimId)).data.status == 'rejected')
+            && existsAfter(claimPath(resource.data.claimId))
+            && getAfter(claimPath(resource.data.claimId)).data.status == 'rejected')
           || (resource.data.kind == 'target'
-            && existsAfter(paymentClaimPath(resource.data.claimId))
-            && getAfter(paymentClaimPath(resource.data.claimId)).data.status in ['approved', 'rejected']));
+            && existsAfter(claimPath(resource.data.claimId))
+            && getAfter(claimPath(resource.data.claimId)).data.status in ['approved', 'rejected']));
     }
 
     match /ff_loans/{loanId} {
@@ -856,19 +883,95 @@ service cloud.firestore {
 
     match /ff_admin_notifications/{notificationId} {
       allow get, list: if isAdmin();
-      allow create: if isActiveMember()
+      allow create: if (isActiveMember()
         && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'claimId', 'isRead', 'createdAt'])
         && request.resource.data.title == 'Payment Claim Review'
         && request.resource.data.body is string && request.resource.data.body.size() > 0
         && request.resource.data.body.size() <= 300
         && request.resource.data.type == 'payment_claim_review'
-        && request.resource.data.claimId is string && validUtr(request.resource.data.claimId)
+        && request.resource.data.claimId is string && request.resource.data.claimId.matches('^[A-Za-z0-9]{20}$')
+        && existsAfter(claimPath(request.resource.data.claimId))
+        && getAfter(claimPath(request.resource.data.claimId)).data.memberUid == request.auth.uid
+        && getAfter(claimPath(request.resource.data.claimId)).data.status == 'pending'
+        && getAfter(claimPath(request.resource.data.claimId)).data.utr is string
         && request.resource.data.isRead == false
-        && request.resource.data.createdAt is timestamp;
+        && request.resource.data.createdAt is timestamp)
+        || (isActiveMember()
+        && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'requestId', 'isRead', 'createdAt'])
+        && request.resource.data.title == 'Withdrawal Review'
+        && request.resource.data.body is string && request.resource.data.body.size() > 0
+        && request.resource.data.body.size() <= 300
+        && request.resource.data.type == 'withdrawal_review'
+        && request.resource.data.requestId is string
+        && existsAfter(/databases/$(database)/documents/ff_withdrawal_requests/$(request.resource.data.requestId))
+        && getAfter(/databases/$(database)/documents/ff_withdrawal_requests/$(request.resource.data.requestId)).data.memberUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/ff_withdrawal_requests/$(request.resource.data.requestId)).data.status == 'pending'
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt is timestamp);
       allow update: if isAdmin()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
         && request.resource.data.isRead is bool;
       allow delete: if isAdmin();
+    }
+
+    match /ff_notification_events/{eventId} {
+      allow get, list: if isAdmin() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+      allow create: if isActiveMember()
+        && request.resource.data.keys().hasOnly(['eventType', 'claimId', 'requestId', 'memberUid', 'memberEmail', 'createdAt'])
+        && request.resource.data.eventType in ['claim_submitted', 'withdrawal_submitted']
+        && request.resource.data.memberUid == request.auth.uid
+        && request.resource.data.memberEmail == myEmail()
+        && request.resource.data.createdAt is timestamp
+        && ((request.resource.data.eventType == 'claim_submitted'
+          && request.resource.data.claimId is string
+          && request.resource.data.claimId.matches('^[A-Za-z0-9]{20}$')
+          && existsAfter(claimPath(request.resource.data.claimId)))
+          || (request.resource.data.eventType == 'withdrawal_submitted'
+          && request.resource.data.requestId is string
+          && existsAfter(/databases/$(database)/documents/ff_withdrawal_requests/$(request.resource.data.requestId))));
+      allow update, delete: if false;
+    }
+
+    match /ff_withdrawal_requests/{requestId} {
+      allow get, list: if isAdmin() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+      allow create: if isActiveMember()
+        && request.resource.data.keys().hasOnly(['memberUid', 'memberEmail', 'memberName', 'memberId', 'amount', 'method', 'upiId', 'accountNumber', 'ifsc', 'accountHolderName', 'note', 'status', 'rejectionReason', 'payoutReference', 'createdAt', 'reviewedAt', 'reviewedBy'])
+        && request.resource.data.memberUid == request.auth.uid
+        && request.resource.data.memberEmail == myEmail()
+        && request.resource.data.memberName == get(userPath(myEmail())).data.fullName
+        && request.resource.data.amount is number && request.resource.data.amount > 0
+        && request.resource.data.amount <= 100000000
+        && request.resource.data.method in ['upi', 'bank']
+        && request.resource.data.accountHolderName is string && request.resource.data.accountHolderName.size() >= 2 && request.resource.data.accountHolderName.size() <= 100
+        && request.resource.data.note is string && request.resource.data.note.size() <= 240
+        && request.resource.data.status == 'pending'
+        && request.resource.data.rejectionReason == '' && request.resource.data.payoutReference == ''
+        && request.resource.data.createdAt is timestamp && request.resource.data.reviewedAt == null && request.resource.data.reviewedBy == ''
+        && ((request.resource.data.method == 'upi' && request.resource.data.upiId.matches('^[a-z0-9][a-z0-9._-]{1,98}@[a-z0-9][a-z0-9.-]{1,48}$') && request.resource.data.accountNumber == '' && request.resource.data.ifsc == '')
+          || (request.resource.data.method == 'bank' && request.resource.data.upiId == '' && request.resource.data.accountNumber.matches('^[0-9]{9,18}$') && request.resource.data.ifsc.matches('^[A-Z]{4}0[A-Z0-9]{6}$')));
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'rejectionReason', 'payoutReference', 'reviewedAt', 'reviewedBy'])
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected', 'completed']
+        && request.resource.data.reviewedBy == myEmail()
+        && request.resource.data.reviewedAt is timestamp
+        && (request.resource.data.status != 'rejected' || (request.resource.data.rejectionReason is string && request.resource.data.rejectionReason.size() > 0 && request.resource.data.rejectionReason.size() <= 240))
+        && (request.resource.data.status == 'rejected' || existsAfter(/databases/$(database)/documents/ff_withdrawal_ledger/$(requestId)));
+      allow delete: if false;
+    }
+
+    match /ff_withdrawal_ledger/{requestId} {
+      allow get, list: if isAdmin() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['requestId', 'memberUid', 'memberEmail', 'amount', 'payoutReference', 'createdAt', 'createdBy'])
+        && request.resource.data.requestId == requestId
+        && exists(/databases/$(database)/documents/ff_withdrawal_requests/$(requestId))
+        && get(/databases/$(database)/documents/ff_withdrawal_requests/$(requestId)).data.status == 'pending'
+        && request.resource.data.memberUid == get(/databases/$(database)/documents/ff_withdrawal_requests/$(requestId)).data.memberUid
+        && request.resource.data.amount == get(/databases/$(database)/documents/ff_withdrawal_requests/$(requestId)).data.amount
+        && request.resource.data.createdBy == myEmail()
+        && request.resource.data.createdAt is timestamp;
+      allow update, delete: if false;
     }
 
     match /ff_auditLog/{auditId} {

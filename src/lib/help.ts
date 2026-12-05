@@ -56,21 +56,25 @@ export function validateHelpAttachments(items: HelpAttachment[]): string | null 
 }
 
 export async function compressHelpPhoto(dataUrl: string): Promise<{ dataUrl: string; size: number }> {
-  const image = new Image();
-  image.src = dataUrl;
-  await new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve();
-    image.onerror = () => reject(new Error('This photo could not be opened. Choose a different image.'));
-  });
-  const scale = Math.min(1, 1280 / Math.max(image.naturalWidth, image.naturalHeight));
+  const response = await fetch(dataUrl);
+  const sourceBlob = await response.blob();
+  let source: ImageBitmap | HTMLImageElement;
+  if (typeof createImageBitmap === 'function') {
+    try { source = await createImageBitmap(sourceBlob, { imageOrientation: 'from-image' }); }
+    catch { source = await loadImage(dataUrl); }
+  } else source = await loadImage(dataUrl);
+  const width = source instanceof ImageBitmap ? source.width : source.naturalWidth;
+  const height = source instanceof ImageBitmap ? source.height : source.naturalHeight;
+  const scale = Math.min(1, 1280 / Math.max(width, height));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
   const context = canvas.getContext('2d');
   if (!context) throw new Error('Photo compression is unavailable on this device.');
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  if (source instanceof ImageBitmap) source.close();
   let quality = 0.72;
   let compressed = canvas.toDataURL('image/jpeg', quality);
   while (compressed.length > MAX_HELP_PHOTO_BYTES * 1.37 && quality > 0.4) {
@@ -81,4 +85,13 @@ export async function compressHelpPhoto(dataUrl: string): Promise<{ dataUrl: str
   const size = Math.floor(base64.length * 3 / 4);
   if (size > MAX_HELP_PHOTO_BYTES) throw new Error('Photo compression could not reduce this image below 350 KB. Choose another photo.');
   return { dataUrl: compressed, size };
+}
+
+function loadImage(dataUrl: string): Promise<HTMLImageElement> {
+  const image = new Image();
+  image.src = dataUrl;
+  return new Promise((resolve, reject) => {
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('This photo could not be opened. Choose a different image.'));
+  });
 }

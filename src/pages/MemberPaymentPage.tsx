@@ -16,6 +16,7 @@ import { UpiQr } from '../components/UpiQr';
 import { UpiLauncher, type InstalledUpiApp } from '../services/upiLauncher';
 import { listContributions, listPenalties, listTransactions } from '../services/ledger';
 import { listLoans } from '../services/loans';
+import { WithdrawalPanel } from '../components/WithdrawalPanel';
 import {
   createPaymentClaim, DEFAULT_PAYMENT_SETTINGS, listPaymentClaims, loadPaymentSettings, paymentUpiUri, subscribePaymentClaims,
 } from '../services/paymentClaims';
@@ -45,6 +46,7 @@ export function MemberPaymentPage() {
   const [upiApps, setUpiApps] = useState<InstalledUpiApp[]>([]);
   const [showUpiChooser, setShowUpiChooser] = useState(false);
   const [openingUpi, setOpeningUpi] = useState(false);
+  const [paymentTab, setPaymentTab] = useState<'deposit' | 'withdraw'>('deposit');
 
   const reload = async () => {
     if (!profile?.uid) return;
@@ -258,11 +260,13 @@ export function MemberPaymentPage() {
 
   if (profile?.role !== 'member') return <><PageHeading title="Pay by UPI" /><EmptyState title="Member access only" note="This payment page is only for an active member account." /></>;
   if (loading) return <BusyState label="Loading your own payment options…" />;
+  if (paymentTab === 'withdraw') return <><PageHeading title="Pay by UPI" subtitle="Members pay the Admin directly; withdrawal requests are reviewed manually." /><div className="payment-segmented" role="tablist"><button type="button" className="is-active" onClick={() => setPaymentTab('deposit')}>Deposit</button><button type="button" onClick={() => setPaymentTab('withdraw')} aria-selected="true">Withdraw</button></div><WithdrawalPanel profile={profile} transactions={transactions} loans={activeLoans} /></>;
   if (!paymentSettingsReadable || !paymentSettings.enabled) return <><PageHeading title="Pay by UPI" /><AlertMessage kind="info">UPI payments are not available right now. Please pay the Admin in cash or ask for help.</AlertMessage>{!paymentSettingsReadable && <button className="button button--quiet" onClick={() => void reload()}>Try again</button>}<Link className="button button--quiet" to="/dashboard">Back to Home</Link></>;
 
   const purposeLabel = purpose === 'weekly' ? 'Weekly contribution' : purpose === 'loan' ? 'Loan repayment' : 'Penalty';
   return <>
     <PageHeading title="Pay by UPI" subtitle="Pay the Admin directly in your own UPI app, then submit the UTR for review." />
+    <div className="payment-segmented" role="tablist"><button type="button" className="is-active" aria-selected="true" onClick={() => setPaymentTab('deposit')}>Deposit</button><button type="button" onClick={() => setPaymentTab('withdraw')}>Withdraw</button></div>
     {loadError && <AlertMessage>{loadError}</AlertMessage>}
     {error && <AlertMessage>{error}</AlertMessage>}{message && <AlertMessage kind="info">{message}</AlertMessage>}
     <div className="cash-disclosure cash-disclosure--panel">This app does not process payments. Pay the Admin directly (cash or UPI); the app only records a UPI claim after Admin verification.</div>

@@ -9,7 +9,9 @@ import { CheckCircle2, LogOut, RefreshCw } from 'lucide-react';
 import { AuthProvider, SettingsProvider, ThemeProvider, useAuth, useFundSettings } from './context';
 import { AppShell, AlertMessage, BusyState, Footer, BrandLogo } from './components';
 import { HelpBubble } from './components/HelpBubble';
+import { GlobalActionBubbles } from './components/AdminActionBubbles';
 import { IntroScreens } from './components/IntroScreens';
+import { PermissionOnboarding } from './components/PermissionOnboarding';
 import { logout, refreshVerifiedUser, sendVerificationEmail } from './services/auth';
 import { createFirstAdmin, readBootstrapState, claimMemberProfile } from './services/members';
 import { LoginPage } from './pages/LoginPage';
@@ -23,8 +25,9 @@ import { ProfilePage } from './pages/ProfilePage';
 import { AdminChatThreadPage, AdminChatsPage, MemberChatPage } from './pages/ChatPages';
 import { MemberPaymentPage } from './pages/MemberPaymentPage';
 import { AdminPaymentReviewPage } from './pages/AdminPaymentReviewPage';
+import { AdminWithdrawalReviewPage } from './pages/AdminWithdrawalReviewPage';
 import { subscribePaymentClaims } from './services/paymentClaims';
-import { cancelWeeklyReminder, notifyAdminOfPendingClaims, notifyMemberClaimStatus, scheduleWeeklyReminder } from './services/localNotifications';
+import { cancelWeeklyReminder, notifyAdminOfPendingClaims, notifyMemberClaimStatus, scheduleAdminWeeklyReminders, scheduleWeeklyReminder } from './services/localNotifications';
 import { loadWeeklyPledge } from './services/weeklyPledges';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { AdminHelpInboxPage, AdminHelpRequestDetailPage, HelpRequestDetailPage, HelpRequestFormPage, HelpSupportPage } from './pages/HelpPages';
@@ -130,7 +133,7 @@ function RouteTree() {
   const { authUser, profile } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [exitPrompt, setExitPrompt] = useState(false);
+  const lastBackAt = useRef(0);
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
 
@@ -138,7 +141,10 @@ function RouteTree() {
       const overlay = document.querySelector('[role="dialog"], .upi-sheet-backdrop, .chat-emoji-picker');
       if (overlay) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return; }
       if (canGoBack && location.pathname !== '/' && location.pathname !== '/dashboard') { navigate(-1); return; }
-      setExitPrompt(true);
+      const now = Date.now();
+      if (now - lastBackAt.current < 2000) { void CapApp.exitApp(); return; }
+      lastBackAt.current = now;
+      window.dispatchEvent(new CustomEvent('ff-toast', { detail: 'Press back again to exit' }));
     });
     return () => { void listener.then((handle) => handle.remove()); };
   }, [navigate, location.pathname]);
@@ -165,19 +171,14 @@ function RouteTree() {
       <Route path="/chats/:memberUid" element={<AdminChatThreadPage />} />
       <Route path="/pay" element={<MemberPaymentPage />} />
       <Route path="/upi-review" element={<AdminPaymentReviewPage />} />
+      <Route path="/withdrawal-review" element={<AdminWithdrawalReviewPage />} />
       <Route path="/help/new/:topic" element={<HelpRequestFormPage />} />
       <Route path="/help/requests/:id" element={<HelpRequestDetailPage />} />
       <Route path="/help/inbox" element={<AdminHelpInboxPage />} />
       <Route path="/help/inbox/:id" element={<AdminHelpRequestDetailPage />} />
     </Route></Route></Route>
     <Route path="*" element={<Navigate to={authUser ? '/dashboard' : '/'} replace />} />
-  </Routes>{exitPrompt && <div className="ff-exit-backdrop" role="presentation" onClick={() => setExitPrompt(false)}>
-    <section className="ff-exit-dialog" role="dialog" aria-modal="true" aria-labelledby="ff-exit-title" onClick={(event) => event.stopPropagation()}>
-      <h2 id="ff-exit-title">Exit Friends Fund?</h2>
-      <p>Your work is saved. You can close the app now.</p>
-      <div><button className="button button--quiet" onClick={() => setExitPrompt(false)}>Stay</button><button className="button button--primary" onClick={() => void CapApp.exitApp()}>Exit app</button></div>
-    </section>
-  </div>}</>;
+  </Routes></>;;
 }
 
 function App() {
@@ -188,8 +189,11 @@ function AppContent() {
   const { authUser, profile, loading } = useAuth();
   const { settings } = useFundSettings();
   const [introComplete, setIntroComplete] = useState(false);
+  const [permissionsComplete, setPermissionsComplete] = useState(() => localStorage.getItem('ff_permissions_completed') === '1');
+  const [toast, setToast] = useState('');
   const previousStatuses = useRef<Map<string, string>>(new Map());
   const location = useLocation();
+  useEffect(() => { const listener = (event: Event) => { setToast(String((event as CustomEvent).detail ?? '')); window.setTimeout(() => setToast(''), 1800); }; window.addEventListener('ff-toast', listener); return () => window.removeEventListener('ff-toast', listener); }, []);
 
   useEffect(() => {
     if (!profile?.uid) { previousStatuses.current.clear(); return; }
@@ -206,6 +210,8 @@ function AppContent() {
       previousStatuses.current = next;
     }, (count) => { if (profile.role === 'admin') void notifyAdminOfPendingClaims(count).catch(() => undefined); }, () => undefined);
   }, [profile?.uid, profile?.role]);
+
+  useEffect(() => { if (profile?.role !== 'admin' || !settings || localStorage.getItem('ff_admin_reminder_enabled') !== '1') return; const interval = Number(localStorage.getItem('ff_admin_reminder_interval') || 3); void scheduleAdminWeeklyReminders(interval === 1 || interval === 5 ? interval : 3, settings.WEEKLY_CONTRIBUTION).catch(() => undefined); }, [profile?.role, settings?.WEEKLY_CONTRIBUTION]);
 
   useEffect(() => {
     if (profile?.role !== 'member' || !profile.uid || !settings) return;
@@ -230,8 +236,9 @@ function AppContent() {
 
   if (loading) return <BusyState />;
   if (!authUser && !introComplete) return <IntroScreens onComplete={() => setIntroComplete(true)} />;
+  if (authUser && profile && !permissionsComplete) return <PermissionOnboarding onComplete={() => { localStorage.setItem('ff_permissions_completed', '1'); setPermissionsComplete(true); }} />;
   const isChatRoute = location.pathname === '/chat' || location.pathname.startsWith('/chats');
-  return <><RouteTree />{!isChatRoute && <HelpBubble />}</>;
+  return <><RouteTree />{!isChatRoute && <><HelpBubble /><GlobalActionBubbles /></>}{toast && <div className="ff-toast" role="status">{toast}</div>}</>;
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

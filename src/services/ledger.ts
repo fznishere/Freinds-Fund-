@@ -69,7 +69,7 @@ export async function applyCashEntryToTransaction(
   adminEmail: string,
   settings: FundSettings,
   transactionRef: DocumentReference,
-  upi?: { utr: string },
+  upi?: { utr: string; claimId?: string },
 ): Promise<void> {
   validateCashEntryInput(input, settings);
   const firestore = db();
@@ -139,7 +139,7 @@ export async function applyCashEntryToTransaction(
     deadlineKey: input.penaltyId || '',
     createdAt: serverTimestamp(),
     createdBy: adminEmail,
-    ...(upi ? { method: 'upi', utr: upi.utr } : {}),
+    ...(upi ? { method: 'upi', utr: upi.utr, ...(upi.claimId ? { claimId: upi.claimId } : {}) } : {}),
   });
 }
 

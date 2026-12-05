@@ -20,13 +20,10 @@ const THEME_STORAGE_KEY = 'friends-fund-theme';
 const ThemeContext = createContext<{ theme: AppTheme; setTheme: (theme: AppTheme) => void } | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<AppTheme>(() => {
-    try { const saved = localStorage.getItem(THEME_STORAGE_KEY) as AppTheme | null; return APP_THEMES.some((item) => item.id === saved) ? saved! : 'midnight'; }
-    catch { return 'midnight'; }
-  });
+  const [theme, setThemeState] = useState<AppTheme>('midnight');
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* Storage may be unavailable in private browsing. */ }
+    try { localStorage.setItem(THEME_STORAGE_KEY, 'midnight'); } catch { /* Storage may be unavailable in private browsing. */ }
   }, [theme]);
   const value = useMemo(() => ({ theme, setTheme: setThemeState }), [theme]);
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

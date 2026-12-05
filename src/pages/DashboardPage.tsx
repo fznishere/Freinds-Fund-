@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, CalendarCheck, CheckCircle2, CircleDollarSign, Clock3, RotateCcw, ShieldAlert, Users, Wallet } from 'lucide-react';
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, CalendarCheck, CheckCircle2, CircleDollarSign, MessageCircle, Clock3, RotateCcw, ShieldAlert, Users, Wallet } from 'lucide-react';
 import { APP_CONFIG, formatINR } from '../constants/config';
 import { useAuth, useFundSettings } from '../context';
 import type { LedgerTransaction, LoanRecord, PenaltyRecord, ContributionRecord, UserProfile } from '../types';
@@ -84,7 +84,7 @@ export function DashboardPage() {
 
   if (busy) return <BusyState label="Gathering the latest fund records…" />;
   return <>
-    <PageHeading title={isAdmin ? 'Fund overview' : `Hello, ${profile?.fullName.split(' ')[0]}`} subtitle={isAdmin ? 'A clear view of payments confirmed by the Admin.' : 'Your contributions, loan status and recent activity.'} action={<Link to="/transactions" className="button button--quiet button--small">History</Link>} />
+    <PageHeading title={isAdmin ? 'Fund overview' : `Hello, ${profile?.fullName || profile?.email.split('@')[0]}`} subtitle={isAdmin ? 'A clear view of payments confirmed by the Admin.' : 'Your contributions, loan status and recent activity.'} action={<Link to="/transactions" className="button button--quiet button--small">History</Link>} />
     <div className="cash-disclosure cash-disclosure--panel">This app does not process payments. Members pay the Admin directly (cash or UPI) and the app only records what the Admin confirms.</div>
     {error && <AlertMessage>{error}</AlertMessage>}
     {isAdmin ? <>
@@ -102,11 +102,12 @@ export function DashboardPage() {
       </section>
       <section className="panel upi-home-card"><div className="panel-heading"><div><h2>UPI payment claims</h2><p>Verify each UTR against your bank app/SMS before approving.</p></div><span className="upi-count-badge" aria-label={`${pendingUpiClaims} pending UPI claims`}>{pendingUpiClaims}</span></div><Link to="/upi-review" className="button button--quiet">Review UPI payments</Link></section>
       <section className="panel upi-home-card"><div className="panel-heading"><div><h2>Help requests</h2><p>Review member support messages and attachments.</p></div><span className="upi-count-badge" aria-label={`${openHelpRequests} open help requests`}>{openHelpRequests}</span></div><Link to="/help/inbox" className="button button--quiet">Open Help inbox</Link></section>
+      <section className="panel upi-home-card"><div className="panel-heading"><div><h2>Withdrawal Review</h2><p>Review member requests and record manual payout decisions.</p></div></div><Link to="/withdrawal-review" className="button button--quiet">Open Withdrawal Review</Link></section>
       <div className="two-column" style={{ marginTop: 14 }}>
         <section className="panel"><div className="panel-heading"><div><h2>Overdue loans</h2><p>Deadlines are calculated from cash handover.</p></div><Link to="/loans" className="link-button">View loans →</Link></div>
           {overdueLoans.length ? <div className="card-list">{overdueLoans.slice(0, 4).map((loan) => { const borrower = members.find((person) => person.uid === loan.borrowerUid || person.email === loan.borrowerEmail); return <div className="list-row" key={loan.id}><div className="list-row__main"><strong>{borrower?.fullName ?? loan.borrowerName ?? loan.borrowerDisplayName ?? 'Member'} · {formatINR(loan.remainingAmount ?? loan.amount)}</strong><span>Due {loan.dueAt?.toDate().toLocaleDateString('en-IN')}</span></div><StatusBadge tone="late">OVERDUE</StatusBadge></div>; })}</div> : <EmptyState title="No overdue loans" note="An overdue loan will appear here after its deadline." icon={<AlertTriangle size={20} />} />}
         </section>
-        <section className="panel"><div className="panel-heading"><div><h2>Quick actions</h2><p>Keep the shared record up to date.</p></div></div><div className="quick-actions"><Link to="/members" className="button button--quiet"><Users size={16} />Members</Link><Link to="/transactions" className="button button--gold"><CircleDollarSign size={16} />Record cash</Link><Link to="/loans" className="button button--quiet"><Wallet size={16} />Loan requests</Link></div></section>
+        <section className="panel"><div className="panel-heading"><div><h2>Quick actions</h2><p>Keep the shared record up to date.</p></div></div><div className="quick-actions"><Link to="/members" className="button button--quiet"><Users size={16} />Members</Link><Link to="/chats" className="button button--quiet"><MessageCircle size={16} />Chat</Link><Link to="/transactions" className="button button--gold"><CircleDollarSign size={16} />Record cash</Link><Link to="/loans" className="button button--quiet"><Wallet size={16} />Loan requests</Link></div></section>
       </div>
     </> : <>
       <div className="stat-grid">

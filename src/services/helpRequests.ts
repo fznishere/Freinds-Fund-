@@ -1,6 +1,6 @@
 import {
-  collection, doc, getDoc, getDocs, query, serverTimestamp, where, writeBatch,
-  type DocumentData,
+  collection, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, where, writeBatch,
+  type DocumentData, type Unsubscribe,
 } from 'firebase/firestore';
 import { COLLECTIONS } from '../constants/config';
 import type { UserProfile } from '../types';
@@ -79,6 +79,13 @@ export async function createHelpRequest(profile: UserProfile, topic: HelpTopic, 
     chatNotified = false;
   }
   return { id: requestRef.id, chatNotified };
+}
+
+export function subscribeHelpRequests(onRows: (rows: HelpRequest[]) => void, onError: (error: Error) => void): Unsubscribe {
+  return onSnapshot(requestCollection(), (snapshot) => {
+    onRows(snapshot.docs.map((item) => asHelpRequest(item.id, item.data()))
+      .sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0)));
+  }, onError);
 }
 
 export async function listHelpRequests(uid: string, isAdmin: boolean): Promise<HelpRequest[]> {

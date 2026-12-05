@@ -148,6 +148,29 @@ export interface PaymentSettings {
   updatedBy?: string;
 }
 
+export type WithdrawalStatus = 'pending' | 'approved' | 'rejected' | 'completed';
+export type WithdrawalMethod = 'upi' | 'bank';
+export interface WithdrawalRequest {
+  id: string;
+  memberUid: string;
+  memberEmail: string;
+  memberName: string;
+  memberId: string;
+  amount: number;
+  method: WithdrawalMethod;
+  upiId: string;
+  accountNumber: string;
+  ifsc: string;
+  accountHolderName: string;
+  note: string;
+  status: WithdrawalStatus;
+  rejectionReason: string;
+  payoutReference: string;
+  createdAt?: Timestamp;
+  reviewedAt?: Timestamp | null;
+  reviewedBy: string;
+}
+
 export interface PaymentClaim {
   id: string;
   memberUid: string;
@@ -156,6 +179,7 @@ export interface PaymentClaim {
   memberId: string;
   purpose: PaymentPurpose;
   weekKey: string;
+  weekStart?: string;
   loanId: string;
   penaltyId: string;
   targetKey: string;
@@ -163,6 +187,7 @@ export interface PaymentClaim {
   amount: number;
   utr: string;
   paidDate: string;
+  paymentDate?: string;
   status: PaymentClaimStatus;
   createdAt?: Timestamp;
   reviewedBy: string;

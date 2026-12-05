@@ -227,3 +227,13 @@ export async function deactivateMember(member: UserProfile, adminEmail: string):
     joinedAt: member.joinedAt, status: 'inactive',
   }, adminEmail);
 }
+
+export async function updateOwnFullName(profile: UserProfile, fullName: string): Promise<void> {
+  const cleanName = fullName.trim().replace(/\s+/g, ' ');
+  if (cleanName.length < 2 || cleanName.length > 100) throw new Error('Enter your full name (2–100 characters).');
+  if (!profile.uid || profile.role !== 'member' || profile.status !== 'active') throw new Error('Only an active member can edit this name.');
+  const batch = writeBatch(db());
+  batch.update(profileRef(profile.email), { fullName: cleanName });
+  batch.update(doc(db(), COLLECTIONS.memberDirectory, profile.uid), { displayName: cleanName, status: 'active' });
+  await batch.commit();
+}

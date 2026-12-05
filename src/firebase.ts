@@ -16,13 +16,26 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 
+// Firebase web configuration is public client configuration. Keep environment
+// overrides for CI/deployment, but retain project defaults for local Capacitor builds.
+const defaultFirebaseConfig = {
+  apiKey: 'AIzaSyANgGu21fPCakS8gtpAFPXEtY_TAJitQyA',
+  authDomain: 'insaneishere.firebaseapp.com',
+  databaseURL: 'https://insaneishere-default-rtdb.firebaseio.com',
+  projectId: 'insaneishere',
+  messagingSenderId: '17401233191',
+  storageBucket: 'insaneishere.firebasestorage.app',
+  appId: '1:17401233191:web:6ca1cad2b971265d98f302',
+};
+
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || defaultFirebaseConfig.authDomain,
+  databaseURL: defaultFirebaseConfig.databaseURL,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || defaultFirebaseConfig.storageBucket,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId,
 };
 
 export const firebaseConfigured = [

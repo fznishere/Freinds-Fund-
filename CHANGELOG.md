@@ -1,3 +1,12 @@
+# Friends Fund update — 2026-12-02
+
+- Replaced the Admin Home UPI and Help cards with stacked neon action bubbles above bottom navigation, including realtime pending badges.
+- Standardized payment claims on `ff_upi_claims`; preserved duplicate UTR/target locks and atomic approval ledger updates, and added member-facing Firestore notifications for approval/rejection.
+- Removed the App appearance controls and locked the app to Midnight Blue.
+- Reduced private Admin↔Member chat attachments to 1 MB, added client-side image resize/compression (max 1280 px, JPEG quality 0.7), and enabled JPG, PNG, PDF, TXT, DOC, and DOCX validation on Android.
+- Updated Firestore and Storage rules, Android permissions, and the Android CI source marker.
+- Validation: `npm run build`, `npm test`, and `npm run test:rules` pass.
+
 # Friends Fund — 2026-11-30 update
 
 - Removed Firebase Storage initialization and the `VITE_FIREBASE_STORAGE_BUCKET` environment requirement. The app initializes Firebase Auth and Cloud Firestore only.

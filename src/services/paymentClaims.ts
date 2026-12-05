@@ -22,7 +22,12 @@ import { applyCashEntryToTransaction, type CashEntryInput } from './ledger';
 const firestore = () => requireDb();
 const paymentSettingsRef = () => doc(firestore(), COLLECTIONS.settings, APP_CONFIG.paymentSettingsDocumentId);
 const fundSettingsRef = () => doc(firestore(), COLLECTIONS.settings, APP_CONFIG.settingsDocumentId);
-const fromClaimDoc = (id: string, data: Record<string, unknown>) => ({ id, ...data }) as PaymentClaim;
+const fromClaimDoc = (id: string, data: Record<string, unknown>) => ({
+  id,
+  ...data,
+  weekStart: typeof data.weekStart === 'string' ? data.weekStart : String(data.weekKey ?? ''),
+  paymentDate: typeof data.paymentDate === 'string' ? data.paymentDate : String(data.paidDate ?? ''),
+}) as PaymentClaim;
 
 export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = { enabled: false, payeeName: '', upiId: '' };
 
@@ -99,10 +104,13 @@ export async function createPaymentClaim(input: PaymentClaimInput): Promise<void
   const targetKey = targetKeyForClaim(input.purpose, target);
   const targetLockId = targetLockIdForClaim(input.member.uid, input.purpose, target);
   const db = firestore();
-  const claimRef = doc(db, COLLECTIONS.paymentClaims, input.utr);
+  // The claim document uses Firestore's 20-character auto ID. The UTR remains
+  // a separate immutable lock so a bank reference cannot be reused.
+  const claimRef = doc(collection(db, COLLECTIONS.paymentClaims));
   const utrLockRef = doc(db, COLLECTIONS.utrLocks, input.utr);
   const targetLockRef = doc(db, COLLECTIONS.utrLocks, targetLockId);
   const adminNotificationRef = doc(collection(db, COLLECTIONS.adminNotifications));
+  const notificationEventRef = doc(collection(db, COLLECTIONS.notificationEvents));
   const batch = writeBatch(db);
   batch.set(claimRef, {
     memberUid: input.member.uid,
@@ -111,6 +119,7 @@ export async function createPaymentClaim(input: PaymentClaimInput): Promise<void
     memberId: input.member.memberId,
     purpose: input.purpose,
     weekKey: input.weekKey || '',
+    weekStart: input.weekKey || '',
     loanId: input.loanId || '',
     penaltyId: input.penaltyId || '',
     targetKey,
@@ -118,6 +127,7 @@ export async function createPaymentClaim(input: PaymentClaimInput): Promise<void
     amount: input.amount,
     utr: input.utr,
     paidDate: input.paidDate || '',
+    paymentDate: input.paidDate || '',
     status: 'pending',
     createdAt: serverTimestamp(),
     reviewedBy: '',
@@ -125,20 +135,24 @@ export async function createPaymentClaim(input: PaymentClaimInput): Promise<void
     rejectReason: '',
   });
   batch.set(utrLockRef, {
-    kind: 'utr', claimId: input.utr, memberUid: input.member.uid,
+    kind: 'utr', claimId: claimRef.id, memberUid: input.member.uid,
     targetLockId, createdAt: serverTimestamp(),
   });
   batch.set(targetLockRef, {
-    kind: 'target', claimId: input.utr, memberUid: input.member.uid,
+    kind: 'target', claimId: claimRef.id, memberUid: input.member.uid,
     purpose: input.purpose, targetKey, utr: input.utr, createdAt: serverTimestamp(),
   });
   batch.set(adminNotificationRef, {
     title: 'Payment Claim Review',
     body: `${input.member.fullName} ne Rs.50 ka claim bheja hai. UTR: ${input.utr}. Please verify karein.`,
     type: 'payment_claim_review',
-    claimId: input.utr,
+    claimId: claimRef.id,
     isRead: false,
     createdAt: serverTimestamp(),
+  });
+  batch.set(notificationEventRef, {
+    eventType: 'claim_submitted', claimId: claimRef.id, memberUid: input.member.uid,
+    memberEmail: input.member.email, createdAt: serverTimestamp(),
   });
   await batch.commit();
 }
@@ -211,14 +225,13 @@ function claimToCashInput(claim: PaymentClaim): CashEntryInput {
   };
 }
 
-export async function approvePaymentClaim(utr: string, adminEmail: string): Promise<string> {
+export async function approvePaymentClaim(claimId: string, adminEmail: string): Promise<string> {
   const db = firestore();
-  const claimRef = doc(db, COLLECTIONS.paymentClaims, utr);
-  const utrLockRef = doc(db, COLLECTIONS.utrLocks, utr);
-  const transactionRef = doc(db, COLLECTIONS.transactions, `upi__${utr}`);
+  const claimRef = doc(db, COLLECTIONS.paymentClaims, claimId);
   const initialClaim = await getDoc(claimRef);
   if (!initialClaim.exists()) throw new Error('This payment claim no longer exists. Refresh the review list.');
   const initialData = initialClaim.data();
+  const transactionRef = doc(db, COLLECTIONS.transactions, `upi__${String(initialData.utr)}`);
   let hasLegacyWeeklyHistory = false;
   if (initialData.purpose === 'weekly') {
     const history = await getDocs(query(collection(db, COLLECTIONS.transactions), where('memberEmail', '==', initialData.memberEmail)));
@@ -232,7 +245,9 @@ export async function approvePaymentClaim(utr: string, adminEmail: string): Prom
     const claimSnapshot = await transaction.get(claimRef);
     if (!claimSnapshot.exists()) throw new Error('This payment claim no longer exists. Refresh the review list.');
     const claim = fromClaimDoc(claimSnapshot.id, claimSnapshot.data());
-    if (claim.status !== 'pending' || claim.utr !== utr || claim.id !== utr) throw new Error('This claim has already been reviewed or is invalid.');
+    if (claim.status !== 'pending' || claim.id !== claimId) throw new Error('This claim has already been reviewed or is invalid.');
+    const utr = claim.utr;
+    const utrLockRef = doc(db, COLLECTIONS.utrLocks, utr);
 
     const [configSnapshot, memberSnapshot, utrLockSnapshot, ledgerSnapshot] = await Promise.all([
       transaction.get(fundSettingsRef()),
@@ -275,9 +290,14 @@ export async function approvePaymentClaim(utr: string, adminEmail: string): Prom
       }
     }
 
-    await applyCashEntryToTransaction(transaction, input, adminEmail, settings, transactionRef, { utr });
+    await applyCashEntryToTransaction(transaction, input, adminEmail, settings, transactionRef, { utr, claimId });
     transaction.update(claimRef, {
       status: 'approved', reviewedBy: adminEmail, reviewedAt: serverTimestamp(), rejectReason: '',
+    });
+    transaction.set(doc(collection(db, COLLECTIONS.notifications)), {
+      memberUid: claim.memberUid, memberEmail: claim.memberEmail, type: 'upi_claim_approved',
+      claimId: claim.id, title: 'Payment approved', body: `Your payment of ₹${claim.amount} is approved`,
+      isRead: false, createdAt: serverTimestamp(),
     });
     transaction.delete(targetLockRef);
     addAuditToTransaction(transaction, adminEmail, 'upi.payment_approved', {
@@ -289,18 +309,19 @@ export async function approvePaymentClaim(utr: string, adminEmail: string): Prom
   return transactionRef.id;
 }
 
-export async function rejectPaymentClaim(utr: string, reason: string, adminEmail: string): Promise<void> {
+export async function rejectPaymentClaim(claimId: string, reason: string, adminEmail: string): Promise<void> {
   const cleanReason = reason.trim();
   if (!cleanReason || cleanReason.length > 240) throw new Error('Enter a short rejection reason (1–240 characters).');
   const db = firestore();
-  const claimRef = doc(db, COLLECTIONS.paymentClaims, utr);
-  const utrLockRef = doc(db, COLLECTIONS.utrLocks, utr);
+  const claimRef = doc(db, COLLECTIONS.paymentClaims, claimId);
 
   await runTransaction(db, async (transaction) => {
     const claimSnapshot = await transaction.get(claimRef);
     if (!claimSnapshot.exists()) throw new Error('This payment claim no longer exists. Refresh the review list.');
     const claim = fromClaimDoc(claimSnapshot.id, claimSnapshot.data());
-    if (claim.status !== 'pending' || claim.utr !== utr) throw new Error('This claim has already been reviewed.');
+    if (claim.status !== 'pending' || claim.id !== claimId) throw new Error('This claim has already been reviewed.');
+    const utr = claim.utr;
+    const utrLockRef = doc(db, COLLECTIONS.utrLocks, utr);
     const targetLockRef = doc(db, COLLECTIONS.utrLocks, claim.targetLockId);
     const [utrLockSnapshot, targetLockSnapshot] = await Promise.all([
       transaction.get(utrLockRef), transaction.get(targetLockRef),
@@ -308,6 +329,11 @@ export async function rejectPaymentClaim(utr: string, reason: string, adminEmail
     if (!utrLockSnapshot.exists() || !targetLockSnapshot.exists()) throw new Error('The payment locks are missing. Refresh the review list.');
     transaction.update(claimRef, {
       status: 'rejected', reviewedBy: adminEmail, reviewedAt: serverTimestamp(), rejectReason: cleanReason,
+    });
+    transaction.set(doc(collection(db, COLLECTIONS.notifications)), {
+      memberUid: claim.memberUid, memberEmail: claim.memberEmail, type: 'upi_claim_rejected',
+      claimId: claim.id, title: 'Payment claim rejected', body: `Your payment claim was rejected: ${cleanReason}`,
+      isRead: false, createdAt: serverTimestamp(),
     });
     // The rejected claim remains keyed by its UTR forever, preventing that UTR from being submitted twice.
     // Releasing both active locks lets the member submit a corrected, different UTR for the same target.

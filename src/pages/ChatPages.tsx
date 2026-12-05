@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
-import { AlertCircle, ArrowLeft, Camera as CameraIcon, FileText, ImagePlus, MessageCircle, Paperclip, Search, Send, Smile, X, Download } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Camera as CameraIcon, ImagePlus, MessageCircle, Search, Send, Smile, X } from 'lucide-react';
 import { useAuth } from '../context';
 import type { ChatMessage, ChatThread, UserProfile } from '../types';
 import { AlertMessage, BusyState, EmptyState, PageHeading } from '../components';
@@ -9,8 +9,9 @@ import { ProfileAvatar } from '../components/ProfilePhoto';
 import { ensureChatThread, getChatAttachmentDataUrl, markChatRead, sendChatAttachment, sendChatMessage, subscribeChatMessages, subscribeChatThread, subscribeChatThreads } from '../services/chats';
 import { listMembers } from '../services/members';
 import { loadPublicAdminProfile, type PublicAdminProfile } from '../services/profilePhotos';
+import { compressHelpPhoto } from '../lib/help';
 
-const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
+const MAX_ATTACHMENT_SIZE = 1 * 1024 * 1024;
 const EMOJIS = ['😀','😁','😂','🤣','😊','😍','🥰','😘','😎','🤝','🙏','👍','👏','🎉','❤️','💙','✨','🔥','💯','😢','😅','🤔','🙌','✅'];
 
 function formatMessageTime(value?: { toDate: () => Date }) {
@@ -25,12 +26,12 @@ function AttachmentPreview({ file }: { file: File }) {
     return () => URL.revokeObjectURL(next);
   }, [file]);
   return <div className="chat-attachment-preview">
-    {file.type.startsWith('image/') && url ? <img src={url} alt="Selected attachment preview" /> : <FileText size={20} />}
+    {url ? <img src={url} alt="Selected image preview" /> : null}
     <div><strong>{file.name}</strong><small>{(file.size / 1024).toFixed(0)} KB · Ready to send</small></div>
   </div>;
 }
 
-function MessageAttachment({ attachment, memberUid }: { attachment: NonNullable<ChatMessage['attachment']>; memberUid: string }) {
+function MessageAttachment({ attachment, memberUid, onOpen }: { attachment: NonNullable<ChatMessage['attachment']>; memberUid: string; onOpen: (url: string) => void }) {
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -43,9 +44,8 @@ function MessageAttachment({ attachment, memberUid }: { attachment: NonNullable<
     finally { setLoading(false); }
   };
   if (error) return <div className="chat-file-card chat-file-card--error"><AlertCircle size={17} /><span>{error}</span></div>;
-  if (!url) return <button type="button" className="chat-file-card" onClick={() => void load()} disabled={loading}><FileText size={18} /><span>{loading ? 'Loading attachment…' : attachment.fileName} · Tap to open</span></button>;
-  if (attachment.contentType.startsWith('image/')) return <a className="chat-image-attachment" href={url} target="_blank" rel="noreferrer"><img src={url} alt={attachment.fileName} loading="lazy" /><span>{attachment.fileName}</span></a>;
-  return <a className="chat-file-card" href={url} target="_blank" rel="noreferrer" download={attachment.fileName}><FileText size={20} /><span><strong>{attachment.fileName}</strong><small>{(attachment.size / 1024).toFixed(0)} KB · Open or save</small></span><Download size={17} /></a>;
+  if (!url) return <button type="button" className="chat-file-card" onClick={() => void load()} disabled={loading}><span>{loading ? 'Loading image…' : 'Tap to open image'}</span></button>;
+  return <button type="button" className="chat-image-attachment" onClick={() => onOpen(url)}><img src={url} alt={attachment.fileName} loading="lazy" /></button>;
 }
 
 function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }: {
@@ -63,7 +63,7 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
   const [error, setError] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
-  const documentRef = useRef<HTMLInputElement>(null);
+  const [viewerUrl, setViewerUrl] = useState('');
 
   useEffect(() => {
     if (!memberUid || !profile) return;
@@ -83,17 +83,25 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages.length]);
 
   const validateFile = (candidate: File) => {
-    const allowed = ['image/jpeg','image/png','application/pdf','text/plain','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
-    if (!allowed.includes(candidate.type)) { setError('Supported attachments: JPG, PNG, PDF, TXT, DOC and DOCX.'); return false; }
-    if (candidate.size <= 0 || candidate.size > MAX_ATTACHMENT_SIZE) { setError('File too big. Maximum attachment size is 10 MB.'); return false; }
+    const allowed = ['image/jpeg','image/png','image/webp'];
+    if (!allowed.includes(candidate.type)) { setError('Chat supports JPG, PNG or WEBP images only.'); return false; }
+    if (candidate.size <= 0 || candidate.size > MAX_ATTACHMENT_SIZE) { setError('File is too large. Maximum size is 1 MB.'); return false; }
     setError(''); setFile(candidate); return true;
+  };
+
+  const prepareFile = async (candidate: File) => {
+    setError('');
+    if (!candidate.type.startsWith('image/')) throw new Error('Chat supports images only.');
+    const dataUrl = await fileToDataUrl(candidate);
+    const compressed = await compressHelpPhoto(dataUrl);
+    const prepared = await dataUrlToFile(compressed.dataUrl, candidate.name.replace(/\.[^.]+$/, '') + '.jpg');
+    validateFile(prepared);
   };
 
   const selectFile = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
     event.target.value = '';
-    if (!selected) return;
-    validateFile(selected);
+    if (selected) void prepareFile(selected).catch((issue) => setError(issue instanceof Error ? issue.message : 'File could not be prepared.'));
   };
 
   const takePhoto = async () => {
@@ -103,11 +111,14 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
       if (!photo.dataUrl) throw new Error('Camera image could not be read.');
       const response = await fetch(photo.dataUrl);
       const blob = await response.blob();
-      validateFile(new File([blob], `friends-fund-${Date.now()}.jpg`, { type: 'image/jpeg' }));
+      await prepareFile(new File([blob], `friends-fund-${Date.now()}.jpg`, { type: 'image/jpeg' }));
     } catch (issue) {
       if (!(issue instanceof Error && /cancel/i.test(issue.message))) setError(issue instanceof Error ? issue.message : 'Camera could not be opened.');
     }
   };
+
+  const fileToDataUrl = async (candidate: File) => await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error('Image could not be read.')); reader.readAsDataURL(candidate); });
+  const dataUrlToFile = async (dataUrl: string, name: string) => { const response = await fetch(dataUrl); const blob = await response.blob(); return new File([blob], name, { type: 'image/jpeg' }); };
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
@@ -132,14 +143,14 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
   if (loading) return <BusyState label="Opening private chat…" />;
   const headingName = adminMode ? memberName : adminPublic.displayName;
   const headingPhoto = adminMode ? memberPhoto : adminPublic.photoDataUrl;
-  return <section className="panel chat-conversation">
+  return <><section className="panel chat-conversation">
     <div className="chat-conversation__header"><Link to={adminMode ? '/chats' : '/profile'} className="button button--quiet button--small" aria-label="Back"><ArrowLeft size={17} /></Link><ProfileAvatar name={headingName} photoDataUrl={headingPhoto} size="sm" className="chat-avatar" /><div><strong>{headingName}</strong><span>{adminMode ? 'Private member conversation' : 'Private chat with Admin'}</span></div></div>
     {error && <AlertMessage>{error}</AlertMessage>}
     <div className="chat-messages" role="log" aria-label="Chat messages">
       {!messages.length && <EmptyState title="No messages yet" note="Send a private message to start the conversation." icon={<MessageCircle size={20} />} />}
       {messages.map((message) => {
         const own = message.senderUid === profile?.uid;
-        return <article key={message.id} className={`chat-message${own ? ' chat-message--own' : ''}`}><span className="chat-message__sender">{own ? 'You' : adminMode ? 'Member' : 'Admin'}</span>{message.text && <p>{message.text}</p>}{message.attachment && <MessageAttachment attachment={message.attachment} memberUid={memberUid} />}<time>{formatMessageTime(message.createdAt)}</time></article>;
+        return <article key={message.id} className={`chat-message${own ? ' chat-message--own' : ''}`}><span className="chat-message__sender">{own ? 'You' : adminMode ? 'Member' : 'Admin'}</span>{message.text && <p>{message.text}</p>}{message.attachment && <MessageAttachment attachment={message.attachment} memberUid={memberUid} onOpen={setViewerUrl} />}<time>{formatMessageTime(message.createdAt)}</time></article>;
       })}<div ref={endRef} />
     </div>
     <form className="chat-composer" onSubmit={(event) => void send(event)}>
@@ -149,16 +160,14 @@ function ChatConversation({ memberUid, memberName, memberPhoto = '', adminMode }
         <button type="button" className="chat-tool-button" aria-label="Choose emoji" aria-expanded={emojiOpen} disabled={busy} onClick={() => setEmojiOpen((open) => !open)}><Smile size={19} /></button>
         <button type="button" className="chat-tool-button" aria-label="Take a photo" disabled={busy} onClick={() => void takePhoto()}><CameraIcon size={19} /></button>
         <button type="button" className="chat-tool-button" aria-label="Choose image" disabled={busy} onClick={() => galleryRef.current?.click()}><ImagePlus size={19} /></button>
-        <button type="button" className="chat-tool-button" aria-label="Attach document" disabled={busy} onClick={() => documentRef.current?.click()}><Paperclip size={19} /></button>
-        <input ref={galleryRef} className="chat-hidden-input" type="file" accept="image/jpeg,image/png" onChange={selectFile} />
-        <input ref={documentRef} className="chat-hidden-input" type="file" accept="application/pdf,text/plain,.doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={selectFile} />
+        <input ref={galleryRef} className="chat-hidden-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={selectFile} />
       </div>
-      <small className="chat-attachment-limit">JPG, PNG, PDF, TXT, DOC or DOCX · Up to 10 MB</small>
+      <small className="chat-attachment-limit">Images only · Automatically compressed to 1 MB or less</small>
       <textarea aria-label="Message" maxLength={1000} rows={2} disabled={busy} placeholder="Write a private message…" value={text} onChange={(event) => setText(event.target.value)} />
       {busy && file && <p className="chat-sending-state" role="status">Uploading attachment… {uploadProgress}%</p>}
       <div><span>{text.length}/1000</span><button className="button button--gold" disabled={busy || (!text.trim() && !file)}><Send size={16} />{busy ? 'Sending…' : 'Send'}</button></div>
     </form>
-  </section>;
+  </section>{viewerUrl && <div className="chat-image-viewer" role="dialog" aria-modal="true" onClick={() => setViewerUrl('')}><button type="button" aria-label="Close image" onClick={() => setViewerUrl('')}><X size={22} /></button><img src={viewerUrl} alt="Full-screen chat attachment" onClick={(event) => event.stopPropagation()} /></div>}</>;
 }
 
 export function MemberChatPage() {
@@ -187,7 +196,7 @@ export function AdminChatsPage() {
   const unread = useMemo(() => new Map(threads.map((thread) => [thread.memberUid, thread.adminUnread])), [threads]);
   const filteredMembers = useMemo(() => members.filter((member) => [member.fullName, member.email, member.memberId].some((value) => value.toLowerCase().includes(search.trim().toLowerCase()))), [members, search]);
   if (profile?.role !== 'admin') return <><PageHeading title="Chats" /><EmptyState title="Admin access only" note="Only the Admin can open the chat inbox." /></>;
-  return <><PageHeading title="Chats" subtitle="Private one-to-one member conversations." />{error && <AlertMessage>{error}</AlertMessage>}{loading ? <BusyState label="Loading chats…" /> : members.length === 0 ? <EmptyState title="No active member accounts" note="Members will appear here after activating their registered account." /> : <><label className="chat-search"><Search size={16} /><input type="search" aria-label="Search members in chats" placeholder="Search members" value={search} onChange={(event) => setSearch(event.target.value)} /></label>{filteredMembers.length === 0 ? <EmptyState title="No matching members" note="Try another name, email or Member ID." /> : <section className="panel"><div className="card-list">{filteredMembers.map((member) => { const thread = threads.find((row) => row.memberUid === member.uid); const unreadCount = unread.get(member.uid ?? '') ?? 0; return <button key={member.uid} className="chat-list-row" onClick={() => navigate(`/chats/${member.uid}`)}><ProfileAvatar name={member.fullName} photoDataUrl={member.photoDataUrl} size="md" /><span className="chat-list-row__main"><strong>{member.fullName}</strong><small>{thread?.lastMessage || 'No messages yet'}</small>{thread?.lastMessage && <small>{formatMessageTime(thread.lastAt)}</small>}</span>{unreadCount > 0 && <span className="chat-unread-badge">{unreadCount}</span>}</button>; })}</div></section>}</>}</>;
+  return <><PageHeading title="Chats" subtitle="Private one-to-one member conversations." action={<Link to="/dashboard" className="button button--quiet button--small" aria-label="Back to Home"><ArrowLeft size={16} />Home</Link>} />{error && <AlertMessage>{error}</AlertMessage>}{loading ? <BusyState label="Loading chats…" /> : members.length === 0 ? <EmptyState title="No active member accounts" note="Members will appear here after activating their registered account." /> : <><label className="chat-search"><Search size={16} /><input type="search" aria-label="Search members in chats" placeholder="Search members" value={search} onChange={(event) => setSearch(event.target.value)} /></label>{filteredMembers.length === 0 ? <EmptyState title="No matching members" note="Try another name, email or Member ID." /> : <section className="panel"><div className="card-list">{filteredMembers.map((member) => { const thread = threads.find((row) => row.memberUid === member.uid); const unreadCount = unread.get(member.uid ?? '') ?? 0; return <button key={member.uid} className="chat-list-row" onClick={() => navigate(`/chats/${member.uid}`)}><ProfileAvatar name={member.fullName} photoDataUrl={member.photoDataUrl} size="md" /><span className="chat-list-row__main"><strong>{member.fullName}</strong><small>{thread?.lastMessage || 'No messages yet'}</small>{thread?.lastMessage && <small>{formatMessageTime(thread.lastAt)}</small>}</span>{unreadCount > 0 && <span className="chat-unread-badge">{unreadCount}</span>}</button>; })}</div></section>}</>}</>;
 }
 
 export function AdminChatThreadPage() {

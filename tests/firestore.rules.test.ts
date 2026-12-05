@@ -344,6 +344,7 @@ describe('Firestore security rules', () => {
     const memberDb = testEnv.authenticatedContext('member-uid', { email: 'member@example.com', email_verified: true }).firestore();
     const otherDb = testEnv.authenticatedContext('other-uid', { email: 'other@example.com', email_verified: true }).firestore();
     const utr = '123456789012';
+    const claimId = 'Abcdef1234567890XyZ0';
     const weekKey = '2026-11-23';
     const targetLockId = `target__member-uid__weekly__${weekKey}`;
     const claim = {
@@ -353,27 +354,27 @@ describe('Firestore security rules', () => {
       createdAt: Timestamp.now(), reviewedBy: '', reviewedAt: null, rejectReason: '',
     };
     const batch = writeBatch(memberDb);
-    batch.set(doc(memberDb, COLLECTIONS.paymentClaims, utr), claim);
+    batch.set(doc(memberDb, COLLECTIONS.paymentClaims, claimId), claim);
     batch.set(doc(memberDb, COLLECTIONS.utrLocks, utr), {
-      kind: 'utr', claimId: utr, memberUid: 'member-uid', targetLockId, createdAt: Timestamp.now(),
+      kind: 'utr', claimId, memberUid: 'member-uid', targetLockId, createdAt: Timestamp.now(),
     });
     batch.set(doc(memberDb, COLLECTIONS.utrLocks, targetLockId), {
-      kind: 'target', claimId: utr, memberUid: 'member-uid', purpose: 'weekly', targetKey: claim.targetKey, utr, createdAt: Timestamp.now(),
+      kind: 'target', claimId, memberUid: 'member-uid', purpose: 'weekly', targetKey: claim.targetKey, utr, createdAt: Timestamp.now(),
     });
     await assertSucceeds(batch.commit());
-    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.paymentClaims, utr)));
+    await assertSucceeds(getDoc(doc(memberDb, COLLECTIONS.paymentClaims, claimId)));
     await assertSucceeds(getDocs(query(collection(memberDb, COLLECTIONS.paymentClaims), where('memberUid', '==', 'member-uid'))));
     await assertFails(getDoc(doc(otherDb, COLLECTIONS.paymentClaims, utr)));
     await assertFails(getDocs(query(collection(otherDb, COLLECTIONS.paymentClaims), where('memberUid', '==', 'member-uid'))));
 
     const duplicateTarget = writeBatch(memberDb);
     const secondUtr = '123456789013';
-    duplicateTarget.set(doc(memberDb, COLLECTIONS.paymentClaims, secondUtr), { ...claim, utr: secondUtr });
+    duplicateTarget.set(doc(memberDb, COLLECTIONS.paymentClaims, 'Zyxwv9876543210AbCde'), { ...claim, utr: secondUtr });
     duplicateTarget.set(doc(memberDb, COLLECTIONS.utrLocks, secondUtr), {
-      kind: 'utr', claimId: secondUtr, memberUid: 'member-uid', targetLockId, createdAt: Timestamp.now(),
+      kind: 'utr', claimId: 'Zyxwv9876543210AbCde', memberUid: 'member-uid', targetLockId, createdAt: Timestamp.now(),
     });
     duplicateTarget.set(doc(memberDb, COLLECTIONS.utrLocks, targetLockId), {
-      kind: 'target', claimId: secondUtr, memberUid: 'member-uid', purpose: 'weekly', targetKey: claim.targetKey, utr: secondUtr, createdAt: Timestamp.now(),
+      kind: 'target', claimId: 'Zyxwv9876543210AbCde', memberUid: 'member-uid', purpose: 'weekly', targetKey: claim.targetKey, utr: secondUtr, createdAt: Timestamp.now(),
     });
     await assertFails(duplicateTarget.commit());
     await assertFails(setDoc(doc(memberDb, COLLECTIONS.paymentClaims, utr), { ...claim, amount: 1 }));
