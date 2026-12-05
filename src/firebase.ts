@@ -16,13 +16,16 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 
+// Firebase Web configuration is public client configuration, not a service-account secret.
+// Environment variables still take priority for staging or another Firebase project.
+// The fallback keeps Android builds functional when no .env file is present in the checkout.
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyANgGu21fPCakS8gtpAFPXEtY_TAJitQyA',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'insaneishere.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'insaneishere',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '17401233191',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'insaneishere.firebasestorage.app',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:17401233191:web:6ca1cad2b971265d98f302',
 };
 
 export const firebaseConfigured = [
