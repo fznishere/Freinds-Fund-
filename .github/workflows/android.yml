@@ -25,14 +25,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      # Firebase web API keys are public client identifiers. Repository secrets
-      # override these defaults when configured; these values match the supplied app.
-      VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY || 'AIzaSyANgGu21fPCakS8gtpAFPXEtY_TAJitQyA' }}
-      VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || 'insaneishere.firebaseapp.com' }}
-      VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || 'insaneishere' }}
-      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || '17401233191' }}
-      VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID || '1:17401233191:web:6ca1cad2b971265d98f302' }}
-      VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET || 'insaneishere.firebasestorage.app' }}
+      # Firebase configuration is supplied only through repository secrets.
+      VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+      VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+      VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+      VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+      VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
 
     steps:
       - name: Checkout repository source
@@ -122,13 +121,28 @@ jobs:
         run: |
           set -Eeuo pipefail
           test -s dist/index.html
-          grep -R -Fq 'insaneishere.firebaseapp.com' dist || { echo '::error::Firebase auth domain missing from web build'; exit 1; }
-          grep -R -Fq 'insaneishere.firebasestorage.app' dist || { echo '::error::Firebase storage bucket missing from web build'; exit 1; }
+          grep -R -Fq "$VITE_FIREBASE_AUTH_DOMAIN" dist || { echo '::error::Firebase auth domain missing from web build'; exit 1; }
+          grep -R -Fq "$VITE_FIREBASE_STORAGE_BUCKET" dist || { echo '::error::Firebase storage bucket missing from web build'; exit 1; }
           grep -R -Fq 'Allow notifications' dist || { echo '::error::Notification permission flow missing from web build'; exit 1; }
           echo 'Firebase configuration and notification fix verified in web build.'
 
       - name: Sync Capacitor Android
         run: npx cap sync android
+
+      - name: Add google-services.json for push notifications (optional)
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -Eeuo pipefail
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo 'google-services.json written from secret: FCM push enabled in this APK.'
+          elif [ -s android/app/google-services.json ]; then
+            echo 'google-services.json found in repository: FCM push enabled in this APK.'
+          else
+            echo 'No google-services.json: APK uses local notifications only (the app will not crash).'
+          fi
 
       - name: Build aligned, debug-signed Android APK
         working-directory: android

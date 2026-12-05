@@ -14,10 +14,11 @@ import {
 import { APP_CONFIG, COLLECTIONS, type FundSettings } from '../constants/config';
 import type { PaymentClaim, PaymentPurpose, PaymentSettings, UserProfile } from '../types';
 import { localDateKey } from '../lib/finance';
-import { buildUpiUri, isCurrentWeek, targetKeyForClaim, targetLockIdForClaim, validateUtr, validateUpiId, validateWeeklyClaimAmount, weeklyReversedMarkerId } from '../lib/upi';
+import { buildUpiUri, formatUpiRupees, isCurrentWeek, targetKeyForClaim, targetLockIdForClaim, validateUtr, validateUpiId, validateWeeklyClaimAmount, weeklyReversedMarkerId } from '../lib/upi';
 import { requireDb } from '../firebase';
 import { addAuditToTransaction } from './audit';
 import { applyCashEntryToTransaction, type CashEntryInput } from './ledger';
+import { createNotificationEventRef, queueEventInBatch, queueEventInTransaction } from './notificationEvents';
 
 const firestore = () => requireDb();
 const paymentSettingsRef = () => doc(firestore(), COLLECTIONS.settings, APP_CONFIG.paymentSettingsDocumentId);
@@ -99,10 +100,10 @@ export async function createPaymentClaim(input: PaymentClaimInput): Promise<void
   const targetKey = targetKeyForClaim(input.purpose, target);
   const targetLockId = targetLockIdForClaim(input.member.uid, input.purpose, target);
   const db = firestore();
-  const claimRef = doc(db, COLLECTIONS.paymentClaims, input.utr);
-  const utrLockRef = doc(db, COLLECTIONS.utrLocks, input.utr);
+  const claimRef = doc(collection(db, COLLECTIONS.paymentClaims));
   const targetLockRef = doc(db, COLLECTIONS.utrLocks, targetLockId);
   const adminNotificationRef = doc(collection(db, COLLECTIONS.adminNotifications));
+  const eventRef = createNotificationEventRef(db);
   const batch = writeBatch(db);
   batch.set(claimRef, {
     memberUid: input.member.uid,
@@ -124,21 +125,22 @@ export async function createPaymentClaim(input: PaymentClaimInput): Promise<void
     reviewedAt: null,
     rejectReason: '',
   });
-  batch.set(utrLockRef, {
-    kind: 'utr', claimId: input.utr, memberUid: input.member.uid,
-    targetLockId, createdAt: serverTimestamp(),
-  });
   batch.set(targetLockRef, {
-    kind: 'target', claimId: input.utr, memberUid: input.member.uid,
+    kind: 'target', claimId: claimRef.id, memberUid: input.member.uid,
     purpose: input.purpose, targetKey, utr: input.utr, createdAt: serverTimestamp(),
   });
   batch.set(adminNotificationRef, {
     title: 'Payment Claim Review',
     body: `${input.member.fullName} ne Rs.50 ka claim bheja hai. UTR: ${input.utr}. Please verify karein.`,
     type: 'payment_claim_review',
-    claimId: input.utr,
+    claimId: claimRef.id,
     isRead: false,
     createdAt: serverTimestamp(),
+  });
+  queueEventInBatch(batch, eventRef, {
+    type: 'claim_submitted', title: 'New UPI claim', body: `${input.member.fullName} submitted a payment claim.`,
+    route: '/upi-review', recipientRole: 'admin', recipientUid: '',
+    sourcePath: `${COLLECTIONS.paymentClaims}/${claimRef.id}`, sourceId: claimRef.id,
   });
   await batch.commit();
 }
@@ -211,11 +213,11 @@ function claimToCashInput(claim: PaymentClaim): CashEntryInput {
   };
 }
 
-export async function approvePaymentClaim(utr: string, adminEmail: string): Promise<string> {
+export async function approvePaymentClaim(claimId: string, adminEmail: string): Promise<string> {
   const db = firestore();
-  const claimRef = doc(db, COLLECTIONS.paymentClaims, utr);
-  const utrLockRef = doc(db, COLLECTIONS.utrLocks, utr);
-  const transactionRef = doc(db, COLLECTIONS.transactions, `upi__${utr}`);
+  const claimRef = doc(db, COLLECTIONS.paymentClaims, claimId);
+  const transactionRef = doc(db, COLLECTIONS.transactions, `upi__${claimId}`);
+  const eventRef = createNotificationEventRef(db);
   const initialClaim = await getDoc(claimRef);
   if (!initialClaim.exists()) throw new Error('This payment claim no longer exists. Refresh the review list.');
   const initialData = initialClaim.data();
@@ -232,23 +234,21 @@ export async function approvePaymentClaim(utr: string, adminEmail: string): Prom
     const claimSnapshot = await transaction.get(claimRef);
     if (!claimSnapshot.exists()) throw new Error('This payment claim no longer exists. Refresh the review list.');
     const claim = fromClaimDoc(claimSnapshot.id, claimSnapshot.data());
-    if (claim.status !== 'pending' || claim.utr !== utr || claim.id !== utr) throw new Error('This claim has already been reviewed or is invalid.');
+    if (claim.status !== 'pending' || !/^\d{12}$/.test(claim.utr)) throw new Error('This claim has already been reviewed or is invalid.');
 
-    const [configSnapshot, memberSnapshot, utrLockSnapshot, ledgerSnapshot] = await Promise.all([
+    const [configSnapshot, memberSnapshot, ledgerSnapshot] = await Promise.all([
       transaction.get(fundSettingsRef()),
       transaction.get(doc(db, COLLECTIONS.users, claim.memberEmail)),
-      transaction.get(utrLockRef),
       transaction.get(transactionRef),
     ]);
     if (!configSnapshot.exists()) throw new Error('Fund settings could not be loaded.');
     if (!memberSnapshot.exists() || memberSnapshot.data().uid !== claim.memberUid || memberSnapshot.data().role !== 'member' || memberSnapshot.data().status !== 'active') {
       throw new Error('The member profile is no longer active. Reject this claim with a reason.');
     }
-    if (!utrLockSnapshot.exists() || utrLockSnapshot.data().claimId !== utr) throw new Error('The UTR lock is missing. Refresh the review list before approving.');
     if (ledgerSnapshot.exists()) throw new Error('A ledger entry already exists for this UTR. Refresh the review list before approving.');
     const targetLockRef = doc(db, COLLECTIONS.utrLocks, claim.targetLockId);
     const targetLockSnapshot = await transaction.get(targetLockRef);
-    if (!targetLockSnapshot.exists() || targetLockSnapshot.data().claimId !== utr) throw new Error('The payment-target lock is missing. Refresh the review list before approving.');
+    if (!targetLockSnapshot.exists() || targetLockSnapshot.data().claimId !== claimId) throw new Error('The payment-target lock is missing. Refresh the review list before approving.');
 
     const settings = fundSettingsFrom(configSnapshot.data());
     const input = claimToCashInput(claim);
@@ -275,13 +275,18 @@ export async function approvePaymentClaim(utr: string, adminEmail: string): Prom
       }
     }
 
-    await applyCashEntryToTransaction(transaction, input, adminEmail, settings, transactionRef, { utr });
+    await applyCashEntryToTransaction(transaction, input, adminEmail, settings, transactionRef, { utr: claim.utr, claimId });
     transaction.update(claimRef, {
       status: 'approved', reviewedBy: adminEmail, reviewedAt: serverTimestamp(), rejectReason: '',
     });
+    queueEventInTransaction(transaction, eventRef, {
+      type: 'claim_approved', title: 'UPI claim approved', body: `Your ${formatUpiRupees(claim.amount)} claim was approved.`,
+      route: '/pay', recipientRole: 'member', recipientUid: claim.memberUid,
+      sourcePath: `${COLLECTIONS.paymentClaims}/${claimId}`, sourceId: claimId,
+    });
     transaction.delete(targetLockRef);
     addAuditToTransaction(transaction, adminEmail, 'upi.payment_approved', {
-      claimId: utr, utr, memberUid: claim.memberUid, memberId: claim.memberId,
+      claimId, utr: claim.utr, memberUid: claim.memberUid, memberId: claim.memberId,
       purpose: claim.purpose, amount: claim.amount, weekKey: claim.weekKey,
       loanId: claim.loanId, penaltyId: claim.penaltyId, transactionId: transactionRef.id,
     });
@@ -289,32 +294,33 @@ export async function approvePaymentClaim(utr: string, adminEmail: string): Prom
   return transactionRef.id;
 }
 
-export async function rejectPaymentClaim(utr: string, reason: string, adminEmail: string): Promise<void> {
+export async function rejectPaymentClaim(claimId: string, reason: string, adminEmail: string): Promise<void> {
   const cleanReason = reason.trim();
   if (!cleanReason || cleanReason.length > 240) throw new Error('Enter a short rejection reason (1–240 characters).');
   const db = firestore();
-  const claimRef = doc(db, COLLECTIONS.paymentClaims, utr);
-  const utrLockRef = doc(db, COLLECTIONS.utrLocks, utr);
+  const claimRef = doc(db, COLLECTIONS.paymentClaims, claimId);
+  const eventRef = createNotificationEventRef(db);
 
   await runTransaction(db, async (transaction) => {
     const claimSnapshot = await transaction.get(claimRef);
     if (!claimSnapshot.exists()) throw new Error('This payment claim no longer exists. Refresh the review list.');
     const claim = fromClaimDoc(claimSnapshot.id, claimSnapshot.data());
-    if (claim.status !== 'pending' || claim.utr !== utr) throw new Error('This claim has already been reviewed.');
+    if (claim.status !== 'pending' || !/^\d{12}$/.test(claim.utr)) throw new Error('This claim has already been reviewed.');
     const targetLockRef = doc(db, COLLECTIONS.utrLocks, claim.targetLockId);
-    const [utrLockSnapshot, targetLockSnapshot] = await Promise.all([
-      transaction.get(utrLockRef), transaction.get(targetLockRef),
-    ]);
-    if (!utrLockSnapshot.exists() || !targetLockSnapshot.exists()) throw new Error('The payment locks are missing. Refresh the review list.');
+    const targetLockSnapshot = await transaction.get(targetLockRef);
+    if (!targetLockSnapshot.exists() || targetLockSnapshot.data().claimId !== claimId) throw new Error('The payment target lock is missing. Refresh the review list.');
     transaction.update(claimRef, {
       status: 'rejected', reviewedBy: adminEmail, reviewedAt: serverTimestamp(), rejectReason: cleanReason,
     });
-    // The rejected claim remains keyed by its UTR forever, preventing that UTR from being submitted twice.
-    // Releasing both active locks lets the member submit a corrected, different UTR for the same target.
-    transaction.delete(utrLockRef);
+    queueEventInTransaction(transaction, eventRef, {
+      type: 'claim_rejected', title: 'UPI claim needs attention', body: `Claim rejected: ${cleanReason}`.slice(0, 300),
+      route: '/pay', recipientRole: 'member', recipientUid: claim.memberUid,
+      sourcePath: `${COLLECTIONS.paymentClaims}/${claimId}`, sourceId: claimId,
+    });
+    // Releasing the target lock lets this member submit a new claim; UTRs are not globally unique.
     transaction.delete(targetLockRef);
     addAuditToTransaction(transaction, adminEmail, 'upi.payment_rejected', {
-      claimId: utr, utr, memberUid: claim.memberUid, memberId: claim.memberId,
+      claimId, utr: claim.utr, memberUid: claim.memberUid, memberId: claim.memberId,
       purpose: claim.purpose, amount: claim.amount, reason: cleanReason,
     });
   });

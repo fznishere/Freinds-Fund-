@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CreditCard, LogOut, QrCode, Save, SlidersHorizontal } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Bell, CreditCard, LogOut, QrCode, Save, SlidersHorizontal } from 'lucide-react';
 import { APP_CONFIG, type FundSettings, type SettingKey } from '../constants/config';
 import { useAuth, useFundSettings } from '../context';
 import type { PaymentSettings } from '../types';
@@ -9,7 +10,33 @@ import { validateUpiId } from '../lib/upi';
 import { AlertMessage, ConfirmDialog, EmptyState, PageHeading, useInlineConfirm } from '../components';
 import { UpiQr } from '../components/UpiQr';
 import { logout } from '../services/auth';
-import { ThemeSelector } from '../components/ThemeSelector';
+import { DEFAULT_ADMIN_REMINDERS, loadAdminReminders, reminderTimes, saveAdminReminders, type AdminReminderSettings } from '../services/adminReminders';
+
+function WeeklyReminderCard() {
+  const [value, setValue] = useState<AdminReminderSettings>(DEFAULT_ADMIN_REMINDERS);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
+  useEffect(() => { void loadAdminReminders().then(setValue).catch((e) => setError(e instanceof Error ? e.message : 'Reminder settings could not be loaded.')); }, []);
+  const save = async () => {
+    setBusy(true); setError(''); setSaved('');
+    try { await saveAdminReminders(value); setSaved('Reminder settings saved. Member phones update the schedule when they open the app.'); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Reminder settings could not be saved.'); }
+    finally { setBusy(false); }
+  };
+  return <section className="panel weekly-reminders-card">
+    <div className="panel-heading"><div><h2>Weekly reminder notifications</h2><p>Local reminders are scheduled on each active member's phone.</p></div><Bell size={19} color="#5ce1ff" /></div>
+    {error && <AlertMessage>{error}</AlertMessage>}{saved && <AlertMessage kind="success">{saved}</AlertMessage>}
+    <label className="checkbox-row"><input type="checkbox" checked={value.enabled} onChange={(event) => setValue((current) => ({ ...current, enabled: event.target.checked }))} /><span><strong>Enable weekly reminders</strong><small>ON / OFF</small></span></label>
+    <div className="settings-grid"><div className="setting-card"><span className="setting-card__name">Day</span><small>Every Monday</small></div><div className="setting-card"><span className="setting-card__name">Time window</span><small>09:00 AM to 09:00 PM · device local time</small></div></div>
+    <label className="field">Interval<select value={value.intervalHours} onChange={(event) => setValue((current) => ({ ...current, intervalHours: Number(event.target.value) as 1 | 3 | 5 }))}><option value={1}>Every 1 hour</option><option value={3}>Every 3 hours</option><option value={5}>Every 5 hours</option></select></label>
+    <label className="checkbox-row"><input type="checkbox" checked={value.skipPaid} onChange={(event) => setValue((current) => ({ ...current, skipPaid: event.target.checked }))} /><span><strong>Skip members who already paid this week</strong><small>Default OFF</small></span></label>
+    <p className="muted small">Notification title: FRIENDS FUND · Weekly contribution of the configured amount is due this week. Please pay the Admin.</p>
+    <div className="settings-reminder-preview"><b>Preview:</b> {reminderTimes(value.intervalHours).join(' · ')}</div>
+    <div className="dialog-actions"><button type="button" className="button button--gold" disabled={busy} onClick={() => void save()}><Save size={15} />{busy ? 'Saving…' : 'Save reminder settings'}</button></div>
+    <small className="muted">Members' phones update the schedule when they open the app. If a member pays while the app is closed, any already-scheduled reminders may still fire until the phone reconnects.</small>
+  </section>;
+}
 
 const fields: Array<{ key: SettingKey; label: string; hint: string; money?: boolean }> = [
   { key: 'MAX_MEMBERS', label: 'Maximum active members', hint: 'The app will stop new active profiles at this number.' },
@@ -77,7 +104,6 @@ export function SettingsPage() {
 
   return <>
     <PageHeading title="Fund settings" subtitle="Fund limits and optional direct UPI details." />
-    <ThemeSelector />
     {error && <AlertMessage>{error}</AlertMessage>}{message && <AlertMessage kind="success">{message}</AlertMessage>}
     <div className="cash-disclosure cash-disclosure--panel">Changing a setting never rewrites old entries. New weekly records, loan requests, handovers and penalties use the settings active at that time.</div>
     <form className="panel settings-form" onSubmit={(event) => { event.preventDefault(); setConfirming(true); }}>
@@ -86,6 +112,9 @@ export function SettingsPage() {
       <div className="settings-note"><b>Defaults from the original setup:</b> {Object.entries(APP_CONFIG.defaultSettings).map(([key, value]) => `${key} = ${value}`).join(' · ')}. Member count is stored as operational metadata in the same config document.</div>
       <div className="dialog-actions"><button className="button button--gold" disabled={busy}><Save size={15} />Save settings</button></div>
     </form>
+
+    <WeeklyReminderCard />
+    <Link to="/diagnostics" className="button button--quiet diagnostics-link"><Bell size={16} />Diagnostics</Link>
 
     <form className="panel upi-settings-card" onSubmit={(event) => void savePayments(event)}>
       <div className="panel-heading"><div><h2>Direct UPI details</h2><p>Optional, off until you save the switch on.</p></div><CreditCard size={19} color="#5ce1ff" /></div>

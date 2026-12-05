@@ -2,12 +2,14 @@ import {
   collection,
   doc,
   getDocs,
+  onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
   Timestamp,
   type DocumentReference,
   type Transaction,
+  type Unsubscribe,
   where,
 } from 'firebase/firestore';
 import { COLLECTIONS } from '../constants/config';
@@ -16,6 +18,7 @@ import type { ContributionRecord, LedgerTransaction, LoanRecord, PenaltyRecord, 
 import { calculatePenalty, localDateKey } from '../lib/finance';
 import { weeklyReversedMarkerId } from '../lib/upi';
 import { addAuditToTransaction } from './audit';
+import { createNotificationEventRef, queueEventInTransaction } from './notificationEvents';
 import { requireDb } from '../firebase';
 
 const db = () => requireDb();
@@ -32,6 +35,13 @@ export async function listContributions(email: string, isAdmin: boolean): Promis
   const ref = collection(db(), COLLECTIONS.contributions);
   const snap = await getDocs(isAdmin ? ref : query(ref, where('memberEmail', '==', email)));
   return snap.docs.map((item) => fromDoc<ContributionRecord>(item.id, item.data())).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function subscribeMemberContributions(email: string, onRows: (rows: ContributionRecord[]) => void, onError: (error: Error) => void): Unsubscribe {
+  const ref = collection(db(), COLLECTIONS.contributions);
+  return onSnapshot(query(ref, where('memberEmail', '==', email)), (snapshot) => {
+    onRows(snapshot.docs.map((item) => fromDoc<ContributionRecord>(item.id, item.data())));
+  }, onError);
 }
 
 export async function listPenalties(email: string, isAdmin: boolean): Promise<PenaltyRecord[]> {
@@ -69,7 +79,7 @@ export async function applyCashEntryToTransaction(
   adminEmail: string,
   settings: FundSettings,
   transactionRef: DocumentReference,
-  upi?: { utr: string },
+  upi?: { utr: string; claimId?: string },
 ): Promise<void> {
   validateCashEntryInput(input, settings);
   const firestore = db();
@@ -139,7 +149,7 @@ export async function applyCashEntryToTransaction(
     deadlineKey: input.penaltyId || '',
     createdAt: serverTimestamp(),
     createdBy: adminEmail,
-    ...(upi ? { method: 'upi', utr: upi.utr } : {}),
+    ...(upi ? { method: 'upi', utr: upi.utr, claimId: upi.claimId ?? '' } : {}),
   });
 }
 
@@ -254,6 +264,7 @@ export async function applyLatePenalty(loan: LoanRecord, settings: FundSettings,
   const record: Omit<PenaltyRecord, 'id'> = {
     loanId: loan.id,
     deadlineKey,
+    memberUid: loan.borrowerUid ?? '',
     memberEmail,
     memberId,
     amount: result.amount,
@@ -261,12 +272,18 @@ export async function applyLatePenalty(loan: LoanRecord, settings: FundSettings,
     reason: `This is the member’s ${result.delayNumber}${result.delayNumber === 1 ? 'st' : result.delayNumber === 2 ? 'nd' : result.delayNumber === 3 ? 'rd' : 'th'} delay`,
     date: localDateKey(now),
   };
+  const eventRef = createNotificationEventRef(firestore);
   await runTransaction(db(), async (transaction) => {
     const existing = await transaction.get(penaltyRef);
     if (existing.exists()) throw new Error('This deadline has already been penalized.');
     transaction.set(penaltyRef, {
       ...record, status: 'due', createdAt: serverTimestamp(),
       settingsSnapshot: { PENALTY_FIRST: settings.PENALTY_FIRST, PENALTY_STEP: settings.PENALTY_STEP },
+    });
+    if (loan.borrowerUid) queueEventInTransaction(transaction, eventRef, {
+      type: 'penalty_recorded', title: 'Penalty recorded', body: `A penalty of ${new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(result.amount)} was recorded.`,
+      route: '/transactions', recipientRole: 'member', recipientUid: loan.borrowerUid,
+      sourcePath: `ff_penalties/${deadlineKey}`, sourceId: deadlineKey,
     });
     addAuditToTransaction(transaction, adminEmail, 'penalty.applied', { loanId: loan.id, deadlineKey, amount: result.amount, delayNumber: result.delayNumber });
   });

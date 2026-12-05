@@ -71,7 +71,7 @@ export function AdminPaymentReviewPage() {
     if (!approveTarget || !profile) return;
     setBusyId(approveTarget.id); setError(''); setMessage('');
     try {
-      const transactionId = await approvePaymentClaim(approveTarget.utr, profile.email);
+      const transactionId = await approvePaymentClaim(approveTarget.id, profile.email);
       setApproveTarget(null);
       setMessage(`Approved and recorded in the ledger (${transactionId.slice(0, 8)}).`);
       await reload();
@@ -83,7 +83,7 @@ export function AdminPaymentReviewPage() {
     if (!rejectTarget || !profile) return;
     setBusyId(rejectTarget.id); setError(''); setMessage('');
     try {
-      await rejectPaymentClaim(rejectTarget.utr, rejectReason, profile.email);
+      await rejectPaymentClaim(rejectTarget.id, rejectReason, profile.email);
       setRejectTarget(null); setRejectReason('');
       setMessage('Claim rejected, reason saved, and its active UTR/target locks released. The member can submit a corrected, different UTR.');
       await reload();

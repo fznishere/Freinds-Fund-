@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, CalendarCheck, CheckCircle2, CircleDollarSign, Clock3, RotateCcw, ShieldAlert, Users, Wallet } from 'lucide-react';
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, CalendarCheck, CheckCircle2, CircleDollarSign, Clock3, RotateCcw, ShieldAlert, Users, Wallet, MessageCircle } from 'lucide-react';
 import { APP_CONFIG, formatINR } from '../constants/config';
 import { useAuth, useFundSettings } from '../context';
 import type { LedgerTransaction, LoanRecord, PenaltyRecord, ContributionRecord, UserProfile } from '../types';
@@ -11,6 +11,7 @@ import { listMembers } from '../services/members';
 import { listPaymentClaims, loadPaymentSettings, subscribePaymentClaims } from '../services/paymentClaims';
 import { listHelpRequests } from '../services/helpRequests';
 import { loadWeeklyPledge } from '../services/weeklyPledges';
+import { subscribeChatThreads } from '../services/chats';
 import { AlertMessage, BusyState, EmptyState, PageHeading, StatusBadge } from '../components';
 
 export function DashboardPage() {
@@ -26,6 +27,7 @@ export function DashboardPage() {
   const [pendingUpiClaims, setPendingUpiClaims] = useState(0);
   const [weeklyReminderEnabled, setWeeklyReminderEnabled] = useState<boolean | null>(null);
   const [openHelpRequests, setOpenHelpRequests] = useState(0);
+  const [chatUnread, setChatUnread] = useState(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
 
@@ -66,6 +68,11 @@ export function DashboardPage() {
     return () => { active = false; };
   }, [isAdmin, profile?.uid, profile?.role]);
 
+  useEffect(() => {
+    if (!isAdmin) { setChatUnread(0); return; }
+    return subscribeChatThreads((rows) => setChatUnread(rows.reduce((sum, row) => sum + row.adminUnread, 0)), () => setChatUnread(0));
+  }, [isAdmin, profile?.uid]);
+
   const currentWeek = indianWeekKey(new Date());
   const weekPaid = contributions.filter((item) => item.weekKey === currentWeek);
   const activeMembers = members.filter((member) => member.role === 'member' && member.status === 'active');
@@ -84,7 +91,7 @@ export function DashboardPage() {
 
   if (busy) return <BusyState label="Gathering the latest fund records…" />;
   return <>
-    <PageHeading title={isAdmin ? 'Fund overview' : `Hello, ${profile?.fullName.split(' ')[0]}`} subtitle={isAdmin ? 'A clear view of payments confirmed by the Admin.' : 'Your contributions, loan status and recent activity.'} action={<Link to="/transactions" className="button button--quiet button--small">History</Link>} />
+      <PageHeading title={isAdmin ? 'Fund overview' : `Hello, ${profile?.fullName || profile?.username || 'Member'}`} subtitle={isAdmin ? 'A clear view of payments confirmed by the Admin.' : 'Your contributions, loan status and recent activity.'} action={<Link to="/transactions" className="button button--quiet button--small">History</Link>} />
     <div className="cash-disclosure cash-disclosure--panel">This app does not process payments. Members pay the Admin directly (cash or UPI) and the app only records what the Admin confirms.</div>
     {error && <AlertMessage>{error}</AlertMessage>}
     {isAdmin ? <>
@@ -100,13 +107,14 @@ export function DashboardPage() {
         <div className="progress-track"><span style={{ width: `${progress}%` }} /></div>
         <div className="progress-meta"><span>{weekPaid.length} of {activeMembers.length} members paid</span><span>{Math.round(progress)}%</span></div>
       </section>
+      <section className="panel upi-home-card"><div className="panel-heading"><div><h2>Withdrawal management</h2><p>Configure member withdrawable balances and process payout requests.</p></div><Wallet size={20} color="#5ce1ff" /></div><Link to="/withdrawals" className="button button--quiet">Open withdrawals</Link></section>
       <section className="panel upi-home-card"><div className="panel-heading"><div><h2>UPI payment claims</h2><p>Verify each UTR against your bank app/SMS before approving.</p></div><span className="upi-count-badge" aria-label={`${pendingUpiClaims} pending UPI claims`}>{pendingUpiClaims}</span></div><Link to="/upi-review" className="button button--quiet">Review UPI payments</Link></section>
       <section className="panel upi-home-card"><div className="panel-heading"><div><h2>Help requests</h2><p>Review member support messages and attachments.</p></div><span className="upi-count-badge" aria-label={`${openHelpRequests} open help requests`}>{openHelpRequests}</span></div><Link to="/help/inbox" className="button button--quiet">Open Help inbox</Link></section>
       <div className="two-column" style={{ marginTop: 14 }}>
         <section className="panel"><div className="panel-heading"><div><h2>Overdue loans</h2><p>Deadlines are calculated from cash handover.</p></div><Link to="/loans" className="link-button">View loans →</Link></div>
           {overdueLoans.length ? <div className="card-list">{overdueLoans.slice(0, 4).map((loan) => { const borrower = members.find((person) => person.uid === loan.borrowerUid || person.email === loan.borrowerEmail); return <div className="list-row" key={loan.id}><div className="list-row__main"><strong>{borrower?.fullName ?? loan.borrowerName ?? loan.borrowerDisplayName ?? 'Member'} · {formatINR(loan.remainingAmount ?? loan.amount)}</strong><span>Due {loan.dueAt?.toDate().toLocaleDateString('en-IN')}</span></div><StatusBadge tone="late">OVERDUE</StatusBadge></div>; })}</div> : <EmptyState title="No overdue loans" note="An overdue loan will appear here after its deadline." icon={<AlertTriangle size={20} />} />}
         </section>
-        <section className="panel"><div className="panel-heading"><div><h2>Quick actions</h2><p>Keep the shared record up to date.</p></div></div><div className="quick-actions"><Link to="/members" className="button button--quiet"><Users size={16} />Members</Link><Link to="/transactions" className="button button--gold"><CircleDollarSign size={16} />Record cash</Link><Link to="/loans" className="button button--quiet"><Wallet size={16} />Loan requests</Link></div></section>
+        <section className="panel"><div className="panel-heading"><div><h2>Quick actions</h2><p>Keep the shared record up to date.</p></div></div><div className="quick-actions"><Link to="/members" className="button button--quiet"><Users size={16} />Members</Link><Link to="/transactions" className="button button--gold"><CircleDollarSign size={16} />Record cash</Link><Link to="/loans" className="button button--quiet"><Wallet size={16} />Loan requests</Link><Link to="/chats" className="button button--quiet"><MessageCircle size={16} />Chat{chatUnread > 0 && <span className="chat-unread-badge">{chatUnread > 99 ? '99+' : chatUnread}</span>}</Link></div></section>
       </div>
     </> : <>
       <div className="stat-grid">
@@ -116,6 +124,7 @@ export function DashboardPage() {
         <div className={`stat-card ${penaltyTotal > 0 ? 'stat-card--danger' : 'stat-card--success'}`}><span className="stat-card__label"><ShieldAlert size={15} /> Penalty due</span><strong className="stat-card__value">{formatINR(penaltyTotal)}</strong><span className="stat-card__note">Assessed by Admin</span></div>
       </div>
       {weeklyReminderEnabled === false && <section className="panel semantic-card semantic-card--warning weekly-reminder-home-card"><div className="panel-heading"><div><h2>Set up your weekly reminder</h2><p>Choose a day and time to receive a reminder on this device.</p></div><Clock3 size={19} /></div><Link to="/profile" className="button button--quiet">Set reminder</Link></section>}
+      <section className="panel upi-home-card semantic-card semantic-card--info"><div className="panel-heading"><div><h2>Withdrawal</h2><p>Your withdrawable balance is configured by the Admin. Pending requests reserve funds until approved, rejected, or cancelled.</p></div><Wallet size={20} color="#5ce1ff" /></div><Link to="/withdrawals" className="button button--gold">Open Withdrawal</Link></section>
       {upiEnabled && <section className="panel upi-home-card semantic-card semantic-card--info"><div className="panel-heading"><div><h2>Pay the Admin by UPI</h2><p>Pay directly, then submit your UTR. Admin approval is required.</p></div></div><Link to="/pay" className="button button--gold">Pay by UPI</Link></section>}
       <div className="two-column">
         <section className={`panel semantic-card ${memberWeekPaid ? 'semantic-card--success' : 'semantic-card--danger'}`}><div className="panel-heading"><div><h2>My weekly status</h2><p>Latest recorded contribution week.</p></div><Link to="/contributions" className="link-button">View weeks →</Link></div>

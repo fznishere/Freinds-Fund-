@@ -252,7 +252,12 @@ export function MemberPaymentPage() {
       setUtr(''); setPaidDate('');
       await reload();
       setMessage('Sent to Admin for verification. Your payment is recorded only after the Admin approves.');
-    } catch (e) { setError(e instanceof Error ? e.message : 'The payment claim could not be submitted.'); }
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      setError(code === 'permission-denied'
+        ? 'Payment claim was blocked by Firestore rules (permission-denied). Ask the Admin to publish the latest firestore.rules in Firebase Console, then try again.'
+        : e instanceof Error ? e.message : 'The payment claim could not be submitted.');
+    }
     finally { setBusy(false); }
   };
 

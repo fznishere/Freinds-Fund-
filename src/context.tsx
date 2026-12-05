@@ -6,36 +6,15 @@ import { observeAuth } from './services/auth';
 import { claimMemberProfile, getProfileForAuth } from './services/members';
 import { loadSettings } from './services/settings';
 
-export type AppTheme = 'midnight' | 'ocean' | 'purple' | 'emerald' | 'sunset' | 'royal' | 'light';
-export const APP_THEMES: Array<{ id: AppTheme; label: string; description: string }> = [
-  { id: 'midnight', label: 'Midnight Blue', description: 'Classic navy and cyan' },
-  { id: 'ocean', label: 'Ocean Blue', description: 'Fresh blue and aqua' },
-  { id: 'purple', label: 'Purple Galaxy', description: 'Violet and lavender' },
-  { id: 'emerald', label: 'Emerald Green', description: 'Green and mint' },
-  { id: 'sunset', label: 'Sunset Orange', description: 'Warm orange and coral' },
-  { id: 'royal', label: 'Royal Dark', description: 'Deep indigo and gold' },
-  { id: 'light', label: 'Light Premium', description: 'Bright neutral surfaces' },
-];
-const THEME_STORAGE_KEY = 'friends-fund-theme';
-const ThemeContext = createContext<{ theme: AppTheme; setTheme: (theme: AppTheme) => void } | null>(null);
+// App Appearance (theme picker) was removed. The app always uses the base dark-neon theme.
+const LEGACY_THEME_STORAGE_KEY = 'friends-fund-theme';
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<AppTheme>(() => {
-    try { const saved = localStorage.getItem(THEME_STORAGE_KEY) as AppTheme | null; return APP_THEMES.some((item) => item.id === saved) ? saved! : 'midnight'; }
-    catch { return 'midnight'; }
-  });
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* Storage may be unavailable in private browsing. */ }
-  }, [theme]);
-  const value = useMemo(() => ({ theme, setTheme: setThemeState }), [theme]);
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
-}
-
-export function useAppTheme() {
-  const value = useContext(ThemeContext);
-  if (!value) throw new Error('ThemeProvider is missing.');
-  return value;
+    document.documentElement.dataset.theme = 'midnight';
+    try { localStorage.removeItem(LEGACY_THEME_STORAGE_KEY); } catch { /* Storage may be unavailable. */ }
+  }, []);
+  return <>{children}</>;
 }
 
 interface AuthContextValue {

@@ -9,6 +9,7 @@ import { addAuditToBatch } from './audit';
 import { ensureChatThread, sendChatMessage } from './chats';
 import type { HelpAttachment, HelpTopic } from '../lib/help';
 import { helpTopicLabel, validateHelpAttachments, validateHelpReason } from '../lib/help';
+import { createNotificationEventRef, queueEventInBatch } from './notificationEvents';
 
 export type HelpRequestStatus = 'open' | 'resolved';
 export interface HelpRequest {
@@ -50,6 +51,7 @@ export async function createHelpRequest(profile: UserProfile, topic: HelpTopic, 
   const db = requireDb();
   const requestRef = doc(requestCollection());
   const batch = writeBatch(db);
+  const eventRef = createNotificationEventRef(db);
   batch.set(requestRef, {
     memberUid: profile.uid,
     memberName: profile.fullName,
@@ -69,6 +71,10 @@ export async function createHelpRequest(profile: UserProfile, topic: HelpTopic, 
       size: attachment.size,
       dataUrl: attachment.dataUrl,
     });
+  });
+  queueEventInBatch(batch, eventRef, {
+    type: 'help_request_created', title: 'New Help request', body: `${profile.fullName}: ${helpTopicLabel(topic)}`.slice(0, 300),
+    route: '/help/inbox', recipientRole: 'admin', recipientUid: '', sourcePath: `${COLLECTIONS.helpRequests}/${requestRef.id}`, sourceId: requestRef.id,
   });
   await batch.commit();
   let chatNotified = true;
